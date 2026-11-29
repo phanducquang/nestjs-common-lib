@@ -1,0 +1,35 @@
+image: node:22-bookworm
+
+stages:
+  - verify
+  - release
+
+verify:
+  stage: verify
+  script:
+    - |
+      if [ -n "${NEXUS_NPM_GROUP:-}" ]; then
+        umask 077
+        sh scripts/nexus-npmrc.sh install > .npmrc
+      fi
+    - npm ci --no-audit
+    - npm test
+    - mkdir -p .release
+    - npm pack --pack-destination .release
+  artifacts:
+    paths:
+      - .release/*.tgz
+
+publish:
+  stage: release
+  needs:
+    - job: verify
+      artifacts: true
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+  script:
+    - node -e 'if (process.env.CI_COMMIT_TAG !== `v${require("./package.json").version}`) { console.error("Tag does not match package.json version"); process.exit(1); }'
+    - umask 077
+    - sh scripts/nexus-npmrc.sh publish > .npmrc
+    - npm_config_registry="$NEXUS_NPM_HOSTED" node scripts/check-publish.cjs
+    - npm publish ./.release/*.tgz --registry="$NEXUS_NPM_HOSTED"

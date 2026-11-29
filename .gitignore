@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+.release/
+*.tgz
+*.log
+.DS_Store
+.npmrc
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+/.idea/
+/graphify-out/

@@ -1,0 +1,35 @@
+{
+  "name": "@internal/nestjs-aop-log",
+  "version": "0.1.0",
+  "description": "NestJS HTTP lifecycle logging and request correlation",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "npm run build && node --test test/*.test.cjs",
+    "prepublishOnly": "node scripts/check-publish.cjs && npm run build"
+  },
+  "peerDependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "rxjs": "^7.8.0",
+    "reflect-metadata": "^0.2.0"
+  },
+  "devDependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "@nestjs/platform-fastify": "^11.0.0",
+    "@types/node": "^22.0.0",
+    "rxjs": "^7.8.0",
+    "reflect-metadata": "^0.2.0",
+    "typescript": "~5.9.3"
+  }
+}

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+.release/
+graphify-out/
+.git/
+.npmrc
+.env*
+*.key
+*.pem
+*.p12
+*.pfx
