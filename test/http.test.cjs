@@ -2,7 +2,7 @@ require('reflect-metadata');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { request } = require('node:http');
-const { Controller, Get, Post, Sse, Module, UseGuards, ForbiddenException, InternalServerErrorException, Param, ParseIntPipe, Inject } = require('@nestjs/common');
+const { Controller, Get, Post, Sse, Module, UseGuards, ForbiddenException, InternalServerErrorException, UnauthorizedException, Param, ParseIntPipe, Inject } = require('@nestjs/common');
 const { NestFactory } = require('@nestjs/core');
 const { FastifyAdapter } = require('@nestjs/platform-fastify');
 const { Observable } = require('rxjs');
@@ -172,6 +172,134 @@ for (const platform of ['express', 'fastify']) test(`${platform}: validated inbo
       ]);
     }
   } finally {
+    await app.close();
+  }
+});
+
+for (const platform of ['express', 'fastify']) test(`${platform}: text access logs and resolved principals`, { timeout: 15000 }, async t => {
+  const lines = [];
+  const write = process.stdout.write.bind(process.stdout);
+  t.mock.method(process.stdout, 'write', (chunk, ...args) => {
+    if (typeof chunk === 'string' && chunk.includes('[fin-knowledge]')) {
+      lines.push(chunk);
+      return true;
+    }
+    return write(chunk, ...args);
+  });
+
+  const pendingEntered = Promise.withResolvers();
+  const releasePending = Promise.withResolvers();
+  class Api {
+    async order() { await delay(10); return {}; }
+    async slow() { await delay(600); return {}; }
+    error() { throw new InternalServerErrorException('secret'); }
+    async pending() { pendingEntered.resolve(); await releasePending.promise; return {}; }
+    stream() { return new Observable(subscriber => { subscriber.next({ data: 'ready' }); }); }
+  }
+  Controller()(Api);
+  route(Api, 'order', Get('orders/:id'));
+  route(Api, 'slow', Get('slow'));
+  route(Api, 'error', Get('error'));
+  route(Api, 'pending', Get('pending'));
+  route(Api, 'stream', Sse('stream'));
+  const users = {
+    alice: { name: 'alice@example.test', id: 'alice-42', secret: 'secret' },
+    bob: { name: 'bob', id: 0 },
+    forbidden: { name: 'bob', id: 0 },
+    escape: { name: 'one\n[two]\r\u001b', id: '(id)' },
+    broken: { name: 'broken', id: 2 },
+    invalid: { name: '', id: 3 },
+  };
+  route(Api, 'order', UseGuards({ canActivate(context) {
+    const req = context.switchToHttp().getRequest();
+    const id = req.params.id;
+    req.user = users[id];
+    if (id === 'unauthorized') throw new UnauthorizedException();
+    if (id === 'forbidden') throw new ForbiddenException();
+    return true;
+  } }));
+  class App {}
+  Module({ controllers: [Api], imports: [AopLogModule.forRootAsync({ useFactory: async () => ({
+    serviceName: 'fin-knowledge',
+    format: 'text',
+    loggerName: 'AccessLog',
+    excludePaths: ['/health'],
+    slowThresholdMs: 500,
+    resolvePrincipal(req) {
+      if (req.user?.name === 'broken') throw new Error('secret');
+      return req.user;
+    },
+  }) })] })(App);
+  const app = await createApp(App, platform);
+  try {
+    installAopLog(app);
+    await app.listen(0, '127.0.0.1');
+    const base = `http://127.0.0.1:${app.getHttpServer().address().port}`;
+    async function send(path, status) {
+      const response = await fetch(base + path, {
+        headers: { connection: 'close' }, signal: AbortSignal.timeout(3000),
+      });
+      assert.equal(response.status, status);
+      await response.text();
+      const id = response.headers.get('x-request-id');
+      assert.ok(id);
+      const forRequest = line => line.includes(`[req:${id}]`);
+      if (path === '/health') {
+        assert.equal(lines.filter(forRequest).length, 0);
+        return;
+      }
+      const line = await waitForRecord(lines, forRequest);
+      assert.equal(lines.filter(forRequest).length, 1);
+      assert.ok(line.includes(` ${process.pid} --- [fin-knowledge] [req:${id}] ${'AccessLog'.padEnd(40)} : [${status}]`));
+      return line;
+    }
+    const [alice, bob] = await Promise.all([send('/orders/alice?token=secret', 200), send('/orders/bob', 200)]);
+    assert.ok(alice.includes('[alice@example.test(alice-42)][GET /orders/alice]'));
+    assert.ok(bob.includes('[bob(0)][GET /orders/bob]'));
+    for (const id of ['guest', 'invalid', 'broken']) {
+      assert.ok((await send(`/orders/${id}`, 200)).includes('[anonymous(-1)]'));
+    }
+    assert.ok((await send('/orders/unauthorized', 401)).includes('[401][anonymous(-1)]'));
+    assert.ok((await send('/orders/forbidden', 403)).includes('[403][bob(0)]'));
+    assert.match(await send('/missing', 404), /Z  WARN .+\[404\]\[anonymous\(-1\)\]/);
+    assert.match(await send('/error', 500), /Z ERROR .+\[500\]/);
+    assert.match(await send('/slow', 200), /Z  WARN .+\[200\]/);
+    await send('/health', 404);
+    const escaped = await send('/orders/escape', 200);
+    assert.ok(escaped.includes('[one\\u{a}\\u{5b}two\\u{5d}\\u{d}\\u{1b}(\\u{28}id\\u{29})]'));
+
+    const pending = request(base + '/pending');
+    pending.on('error', () => {});
+    pending.end();
+    try {
+      await pendingEntered.promise;
+    } finally {
+      pending.destroy();
+    }
+    const early = await waitForRecord(lines, line => line.includes('[GET /pending]'));
+    assert.match(early, /Z  WARN .+\[ABORTED\]\[anonymous\(-1\)\]\[GET \/pending\]\[\d+ms\]\n$/);
+    releasePending.resolve();
+
+    const stream = request(base + '/stream', response => {
+      response.on('error', () => {});
+      response.once('data', () => stream.destroy());
+    });
+    stream.on('error', () => {});
+    stream.end();
+    try {
+      const late = await waitForRecord(lines, line => line.includes('[GET /stream]'));
+      assert.match(late, /Z  WARN .+\[200\]\[anonymous\(-1\)\]\[GET \/stream\]\[\d+ms\]\[aborted\]\n$/);
+    } finally {
+      stream.destroy();
+    }
+    for (const line of lines) {
+      assert.match(line, /^[^\r\n]+\n$/);
+      assert.doesNotMatch(line, /secret|http\.request\.started/);
+    }
+    assert.equal(lines.filter(line => line.includes('[GET /pending]')).length, 1);
+    assert.equal(lines.filter(line => line.includes('[GET /stream]')).length, 1);
+  } finally {
+    releasePending.resolve();
     await app.close();
   }
 });

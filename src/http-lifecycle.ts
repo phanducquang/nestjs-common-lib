@@ -2,7 +2,7 @@ import { Inject, Injectable, INestApplication } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { performance } from 'node:perf_hooks';
-import { AOP_LOG_OPTIONS, AopLogOptions } from './options';
+import { AOP_LOG_OPTIONS, AopLogOptions, LogPrincipal } from './options';
 import { RequestContext, TraceContextService } from './context';
 import { AopLogger } from './logger';
 
@@ -19,7 +19,7 @@ export class HttpLogLifecycle {
     switch (adapter.getType()) {
       case 'fastify':
         adapter.getInstance().addHook('onRequest', (req: {raw: IncomingMessage}, reply: {raw: ServerResponse; header(name: string, value: string): unknown}, done: Next) => {
-          this.handle(req.raw, reply.raw, done, (id) => { reply.header('x-request-id', id); });
+          this.handle(req.raw, reply.raw, done, (id) => { reply.header('x-request-id', id); }, req);
         });
         break;
       case 'express':
@@ -29,7 +29,13 @@ export class HttpLogLifecycle {
     }
     this.installed = true;
   }
-  handle(req: IncomingMessage, res: ServerResponse, next: Next, setId = (id: string) => { res.setHeader('x-request-id', id); }): void {
+  handle(
+    req: IncomingMessage,
+    res: ServerResponse,
+    next: Next,
+    setId = (id: string) => { res.setHeader('x-request-id', id); },
+    adapterRequest: unknown = req,
+  ): void {
     const incoming = req.headers['x-request-id'];
     const requestId = this.options.trustIncomingRequestId && typeof incoming === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(incoming) ? incoming : randomUUID();
     // Strip query string (may contain credentials); do not decode path.
@@ -55,11 +61,32 @@ export class HttpLogLifecycle {
       const slow = elapsedMs >= (this.options.slowThresholdMs ?? 1000);
       const outcome = aborted ? 'aborted' : statusCode === undefined ? 'unknown' : statusCode >= 500 ? 'server_error' : statusCode >= 400 ? 'client_error' : 'success';
       const level = outcome === 'server_error' ? 'error' : aborted || slow || outcome === 'client_error' ? 'warn' : 'info';
-      this.logger.emit(level, 'http.request.completed', {...fields, statusCode, durationMs, slow, outcome, controller: ctx.controller, handler: ctx.handler, errorType: ctx.errorType}, requestId);
+      const principal = this.resolvePrincipal(adapterRequest);
+      this.logger.emit(level, 'http.request.completed', {
+        ...fields,
+        statusCode,
+        durationMs,
+        slow,
+        outcome,
+        controller: ctx.controller,
+        handler: ctx.handler,
+        errorType: ctx.errorType,
+        ...(principal && { principal }),
+      }, requestId);
     };
     res.once('finish', finish);
     res.once('close', close);
     this.context.run(ctx, next);
+  }
+
+  private resolvePrincipal(request: unknown): LogPrincipal | undefined {
+    try {
+      const principal = this.options.resolvePrincipal?.(request);
+      if (!principal) return;
+      const { name, id } = principal;
+      const validId = typeof id === 'string' ? Boolean(id.trim()) : Number.isFinite(id);
+      if (typeof name === 'string' && name.trim() && validId) return { name, id };
+    } catch { /* Identity lookup failure falls back to an anonymous access log. */ }
   }
 }
 export function installAopLog(app: INestApplication): void { app.get(HttpLogLifecycle).install(app); }

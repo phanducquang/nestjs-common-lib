@@ -38,6 +38,31 @@ The integration emits `http.request.started` and `http.request.completed` by def
 
 The response includes `x-request-id`. Enable `trustIncomingRequestId` only behind a trusted proxy that supplies the header. Accepted IDs contain 1–128 ASCII letters, digits, or `_.:-`. Automatically generated HTTP logs omit bodies, query strings, headers, error messages and stacks. Paths and application log fields can contain sensitive data.
 
+## Text access logs
+
+Set `format: 'text'` in `forRoot()` or `forRootAsync()` to write one access line to stdout when a request ends. Set `logRequestStart: true` to add a start line. Application logs use the same prefix with their event, message and fields.
+
+```ts
+AopLogModule.forRoot({
+  serviceName: 'fin-knowledge',
+  format: 'text',
+  resolvePrincipal(request) {
+    const { user } = request as { user?: { name: string; id: string | number } };
+    return user && { name: user.name, id: user.id };
+  },
+});
+```
+
+The synchronous resolver reads `request.user` after the application's authentication middleware or guard has populated it. It receives the Express request or Fastify request wrapper. Choose which name and ID are suitable for your logs. When the resolver is omitted, returns no valid identity, or throws, the text output shows `anonymous(-1)`.
+
+```text
+2026-12-03T09:01:24.082Z  INFO 1 --- [fin-knowledge] [req:05221353-9fd2-4949-9a24-29e6b8055999] HttpLogLifecycle                         : [200][customer@example.test(user-42)][GET /fin-knowledge/finance/trend-industry][125ms]
+```
+
+`loggerName` sets the label before the colon and defaults to `HttpLogLifecycle`. The request ID matches the response header `x-request-id`. Durations are rounded to whole milliseconds in text. A connection closed before sending headers shows `[ABORTED]`. If headers were sent, the status appears in its usual position and the line ends with `[aborted]`. Control characters and brackets in dynamic text are escaped.
+
+JSON remains the default. A configured `writer` takes precedence over stdout formatting and receives structured records. When `resolvePrincipal` returns a valid identity, the completion record includes `principal: { name, id }`.
+
 ## Verify locally
 
 ```sh

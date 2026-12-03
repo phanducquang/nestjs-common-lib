@@ -18,6 +18,37 @@
 - [x] P3: README, CI test/build/pack and protected tag publish, npm hosted/group, credentials masked, version matching, private CA guide. Không publish thật khi chưa có registry/credentials; `npm pack --dry-run` để xác nhận artifact. Nest 10 compatibility ngoài phạm vi MVP.
 - [ ] P4 (future): benchmark production, optional sampling, body logging allowlist/redaction (opt-in), OpenTelemetry integration W3C, version matrix.
 
+## Kế hoạch định dạng access log dạng văn bản
+
+`AopLogModule.forRoot()` và `forRootAsync()` hỗ trợ `format: 'text'`. Khi bật, stdout ghi một dòng access log lúc request kết thúc. Mặc định của chế độ này là tắt log bắt đầu. `logRequestStart: true` vẫn bật được nếu ứng dụng cần. Cấu hình hiện có tiếp tục dùng `format: 'json'` với hai sự kiện HTTP mặc định. `writer.write(record)` có ưu tiên và luôn nhận bản ghi có cấu trúc.
+
+### Định dạng đầu ra
+
+```text
+2026-12-03T09:01:24.082Z  INFO 1 --- [fin-knowledge] [req:05221353-9fd2-4949-9a24-29e6b8055999] HttpLogLifecycle                         : [200][customer@example.test(user-42)][GET /fin-knowledge/finance/trend-industry][125ms]
+2026-12-03T09:02:24.345Z  INFO 1 --- [fin-knowledge] [req:6e0d5d1a-ef45-4481-acc4-ac0bc4596943] HttpLogLifecycle                         : [200][anonymous(-1)][GET /fin-knowledge/v2/news/info][384ms]
+```
+
+| Thành phần | Giá trị |
+| --- | --- |
+| Timestamp, level, PID | ISO 8601 UTC, level viết hoa và canh cột, PID lấy từ `process.pid` |
+| Tên ứng dụng | Lấy từ `serviceName` |
+| Ô tương ứng với tên thread trong mẫu | Dùng `req:<requestId>` để đối chiếu với header `x-request-id` |
+| Tên logger | Mặc định `HttpLogLifecycle`, có thể đặt qua `loggerName` |
+| Status và thời gian | Status thực tế của response và `durationMs` làm tròn đến mili giây khi hiển thị |
+| Danh tính | `name(id)` do ứng dụng cung cấp hoặc `anonymous(-1)` |
+| Method và path | Method và đường dẫn thực tế, loại query string như hiện tại |
+
+### Các bước triển khai
+
+- [x] Thêm tùy chọn và formatter stdout trong `AopLogger`. Định dạng dòng access log từ `http.request.completed` hiện có. Dùng cùng phần đầu dòng cho `application.log` và sự kiện bắt đầu khi được bật, với nội dung phù hợp từng sự kiện. Giữ mức `WARN` cho 4xx, request chậm hoặc ngắt kết nối, và `ERROR` cho 5xx đã hoàn tất.
+- [x] Thêm `resolvePrincipal(request)` tùy chọn, đồng bộ, trả về `{ name, id }` lấy từ danh tính đã được middleware hoặc guard xác minh. Gọi lúc tạo bản ghi kết thúc với request Express hoặc wrapper Fastify tương ứng để đọc được danh tính kể cả khi guard chặn trước controller. Nếu thiếu danh tính, dữ liệu không hợp lệ hoặc resolver ném lỗi, dùng `anonymous(-1)`. Ứng dụng chỉ trả về email nếu chủ động chọn ghi email. Không đọc token hoặc header xác thực để suy ra danh tính.
+- [x] Giữ một bản ghi kết thúc mỗi request bằng cơ chế `finish`/`close` hiện có. Với ngắt kết nối trước khi gửi headers, in `[ABORTED]` ở ô status. Nếu ngắt sau khi gửi status, giữ status đó và thêm `[aborted]` cuối dòng. Với trường hợp khác thiếu status, in `[-]`. Chuyển ký tự xuống dòng, ký tự điều khiển và dấu phân cách trong giá trị động sang dạng an toàn để mỗi sự kiện chiếm đúng một dòng.
+- [x] Kiểm thử formatter theo từng dòng mẫu và chạy integration trên cả Express lẫn Fastify. Bao phủ 200 có danh tính và anonymous, 401/403 bị guard chặn, 404, 500, request chậm, ngắt trước/sau headers, request đồng thời và dữ liệu chứa ký tự xuống dòng. Kiểm tra hồi quy mặc định JSON, `writer` tùy chỉnh, `excludePaths` và header `x-request-id`.
+- [x] Cập nhật README với cấu hình `format: 'text'` và ví dụ resolver từ auth guard.
+
+Ngày 2026-12-03, `npm test` thoát `0` với 9/9 bài kiểm thử đạt. `npm pack --dry-run --json` thoát `0` và liệt kê 18 tệp, gồm formatter và khai báo TypeScript. `graphify update .` thoát `0`, tạo 181 node, 281 edge và 13 community.
+
 ## Graphify checkpoints
 - G0: scaffold baseline; G1: core dependency/call graph; G2: test/release graph. Mỗi lần dùng Graphify CLI thực tế nếu có, ghi command, exit status, output; không thay bằng sơ đồ tự tạo rồi gọi là Graphify.
 - Cài `uv tool install graphifyy`; kiểm tra CLI help. Chỉ chạy AST/local mode, không gửi source private tới external LLM. Loại node_modules, dist, secrets. Tham khảo https://github.com/Graphify-Labs/graphify . Nếu môi trường không cho install, ghi blocker và cung cấp cách chạy lại.
