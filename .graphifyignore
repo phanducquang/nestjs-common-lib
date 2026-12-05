@@ -10,3 +10,5 @@ graphify-out/
 *.pem
 *.p12
 *.pfx
+
+test/fixtures/spring-config/target/

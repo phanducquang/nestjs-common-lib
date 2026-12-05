@@ -1,0 +1,4 @@
+pool:
+  size: 12
+feature:
+  enabled: false

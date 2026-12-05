@@ -1,0 +1,8 @@
+pool:
+  size: 4
+  min: 0
+feature:
+  enabled: true
+fixture:
+  host: example.test
+  url: https://${fixture.host}/api

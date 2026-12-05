@@ -14,3 +14,5 @@ coverage/
 *.pfx
 /.idea/
 /graphify-out/
+
+/test/fixtures/spring-config/target/

@@ -2,6 +2,8 @@
 
 HTTP lifecycle logs and request correlation for NestJS 11 on Node 22+. Supports the Express and Fastify HTTP/1.1 adapters.
 
+[Hướng dẫn sử dụng tiếng Việt](<Hướng dẫn sử dụng.md>)
+
 ## Usage
 
 ```ts
@@ -62,6 +64,59 @@ The synchronous resolver reads `request.user` after the application's authentica
 `loggerName` sets the label before the colon and defaults to `HttpLogLifecycle`. The request ID matches the response header `x-request-id`. Durations are rounded to whole milliseconds in text. A connection closed before sending headers shows `[ABORTED]`. If headers were sent, the status appears in its usual position and the line ends with `[aborted]`. Control characters and brackets in dynamic text are escaped.
 
 JSON remains the default. A configured `writer` takes precedence over stdout formatting and receives structured records. When `resolvePrincipal` returns a valid identity, the completion record includes `principal: { name, id }`.
+
+## Spring Cloud Config Client
+
+A NestJS service can read the JSON Environment endpoint of the same Spring Cloud Config Server used by Java services. Set `SPRING_CONFIG_IMPORT` to activate remote loading at startup. When the variable is missing or blank, `SpringCloudConfigService` reads the local environment by exact key. In that mode, the module skips its async options factory, remote validation and HTTP requests.
+
+```dotenv
+SPRING_APPLICATION_NAME=fin-knowledge
+SPRING_PROFILES_ACTIVE=prod,postgres
+SPRING_CONFIG_IMPORT=configserver:https://config.example.test/config
+SPRING_CLOUD_CONFIG_LABEL=main
+```
+
+```ts
+import { Module } from '@nestjs/common';
+import { SpringCloudConfigModule } from '@internal/nestjs-aop-log';
+
+@Module({
+  imports: [
+    SpringCloudConfigModule.forRoot({
+      requiredKeys: ['database.host'],
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+Inject `SpringCloudConfigService` into providers to call `get('database.host')`, `require('database.host')` or `metadata()`. Keys use their exact names, including dots and array indexes. Returned values retain their JSON types. For feature modules, import the same dynamic module instance that the root uses.
+
+```ts
+import { AopLogModule, SpringCloudConfigModule, SpringCloudConfigService } from '@internal/nestjs-aop-log';
+
+const remote = SpringCloudConfigModule.forRoot();
+const logging = AopLogModule.forRootAsync({
+  imports: [remote],
+  inject: [SpringCloudConfigService],
+  useFactory: (config: SpringCloudConfigService) => ({
+    serviceName: String(config.require('observability.service-name')),
+    format: 'text',
+  }),
+});
+
+// Add both remote and logging to AppModule imports.
+```
+
+Use the same `imports` and `inject` pattern in your database module's async options factory. Read connection settings through `config.require()` and validate types before passing them to the driver. This also works when the application uses `@nestjs/config` for local configuration.
+
+For settings needed before creating the Nest context, call `await loadSpringCloudConfig(options)` and register the resulting snapshot through `SpringCloudConfigModule.forSnapshot(snapshot)`. A CLI or worker can also use the loader directly with no HTTP adapter.
+
+The client loads `default` first and then requests the active profiles if needed. Priority runs from local `overrides` to active remote sources, default remote sources, then local `defaults`. Within each remote response, the first property source containing a non-null value wins. The loader resolves string placeholders such as `${database.host}` and `${database.port:5432}` when read.
+
+To supply Basic Auth, set `SPRING_CLOUD_CONFIG_USERNAME` and `SPRING_CLOUD_CONFIG_PASSWORD` through your deployment secret mechanism. Use HTTPS for authenticated deployments and point `NODE_EXTRA_CA_CERTS` to the PEM file if the server uses a private CA. Custom headers support Bearer authentication, and `SPRING_CLOUD_CONFIG_TOKEN` sets `X-Config-Token`.
+
+Use `SPRING_CONFIG_IMPORT=configserver:` with `SPRING_CLOUD_CONFIG_URI` or the TypeScript `uris` option to select replicas. Use `optional:configserver:` to allow local defaults when the server is unavailable or all requested labels are missing. Authentication, TLS certificate, response schema, and required-key failures still stop startup. Use `retry: true` to enable bounded retries across replicas. The snapshot is updated on process restart. [Full configuration and interoperability matrix](docs/SPRING-CLOUD-CONFIG-CLIENT-PLAN.md)
 
 ## Verify locally
 

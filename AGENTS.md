@@ -1,3 +1,8 @@
+## Hướng dẫn sử dụng
+
+- Khi thêm tính năng hoặc thay đổi API public, cách cài đặt, cấu hình, giá trị mặc định hay hành vi mà người dùng quan sát được, cập nhật [Hướng dẫn sử dụng](<Hướng dẫn sử dụng.md>) trong cùng thay đổi.
+- Viết hướng dẫn theo hành vi đã triển khai. Bổ sung cách bật tính năng, ví dụ cấu hình hoặc đoạn mã và kết quả người dùng có thể kiểm tra khi phù hợp. Sửa các ví dụ bị ảnh hưởng bởi thay đổi.
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
@@ -5,9 +10,9 @@ This project has a knowledge graph at graphify-out/ with god nodes, community st
 When the user types `/graphify`, use the installed graphify skill or instructions before doing anything else.
 
 Rules:
-- When graphify-out/graph.json exists, run `graphify query "<question>"` before your first grep, search or source-file read for a codebase question, and put this rule in every subagent prompt that explores code. Read raw files only for lines the graph or an earlier read already located. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
-- Dirty graphify-out/ files are expected after hooks or incremental updates; dirty graph files are not a reason to skip graphify. Only skip graphify if the task is about stale or incorrect graph output, or the user explicitly says not to use it.
-- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
-- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- Always start repository investigation with `graphify query "<question>"` when the CLI and `graphify-out/graph.json` are available. Run it before searching or reading project files for context. Include this rule in every subagent prompt that explores the repository.
+- Use `graphify path "<A>" "<B>"` for relationships, `graphify explain "<concept>"` for details, and `graphify-out/wiki/index.md` for broader navigation if available. Read the report for broad architecture reviews or when focused queries leave gaps.
+- Read project files directly when the graph or CLI is unavailable, the graph leaves context unclear, or you need exact lines to verify or edit what the graph identified. Keep direct searches and reads scoped to the relevant files.
+- Query the graph even when generated files are dirty. If the user explicitly asks to skip Graphify, follow that instruction.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 - A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.

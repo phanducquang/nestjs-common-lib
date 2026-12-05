@@ -1,0 +1,4 @@
+pool:
+  size: 6
+fixture:
+  app-only: fin-knowledge

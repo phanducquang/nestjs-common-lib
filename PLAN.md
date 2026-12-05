@@ -1,5 +1,9 @@
 # Kế hoạch NestJS AOP Logging
 
+## Kế hoạch Spring Cloud Config Client
+
+Thiết kế module cấu hình dùng chung Spring Cloud Config Server với các service Java, gồm hợp đồng HTTP, bootstrap NestJS, thứ tự ưu tiên, xử lý lỗi và bộ kiểm thử đối chứng. [Kế hoạch triển khai chi tiết](docs/SPRING-CLOUD-CONFIG-CLIENT-PLAN.md)
+
 ## Mục tiêu và phạm vi
 - Package `@internal/nestjs-aop-log` (tên tạm), NestJS 11, Node >=22, TypeScript, Fastify ưu tiên, Express tương thích qua adapter. Không xây AOP tổng quát, database log, hay distributed tracing tự chế.
 - Tự động log HTTP started/completed (một terminal event/request), status cuối, duration monotonic, outcome success/client_error/server_error/aborted, requestId, controller/handler nếu có. Không log body, query, headers, error message/stack mặc định. Không nhận requestId từ bên ngoài mặc định; cho phép opt-in với kiểm tra định dạng. Không gọi requestId là traceId chuẩn.
