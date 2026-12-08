@@ -1,4 +1,5 @@
 import type { ModuleMetadata } from '@nestjs/common';
+import type { DestinationStream, LoggerOptions } from 'pino';
 export interface LogPrincipal {
   name: string;
   id: string | number;
@@ -11,8 +12,7 @@ export interface LogRecord {
   requestId?: string;
   [key: string]: unknown;
 }
-export interface LogWriter { write(record: LogRecord): void; }
-export interface AopLogOptions {
+export interface LoggingOptions {
   serviceName: string;
   format?: 'json' | 'text';
   loggerName?: string;
@@ -22,17 +22,21 @@ export interface AopLogOptions {
   slowThresholdMs?: number;
   excludePaths?: readonly string[];
   trustIncomingRequestId?: boolean;
-  writer?: LogWriter;
+  level?: LogRecord['level'] | 'silent';
+  redact?: LoggerOptions['redact'];
+  destination?: DestinationStream;
 }
-export interface AopLogAsyncOptions extends Pick<ModuleMetadata, 'imports'> {
+export interface LoggingAsyncOptions extends Pick<ModuleMetadata, 'imports'> {
   inject?: any[];
-  useFactory: (...args: any[]) => AopLogOptions | Promise<AopLogOptions>;
+  useFactory: (...args: any[]) => LoggingOptions | Promise<LoggingOptions>;
 }
-export const AOP_LOG_OPTIONS = Symbol('AOP_LOG_OPTIONS');
-export function normalizeOptions(o: AopLogOptions): AopLogOptions {
+export const LOGGING_OPTIONS = Symbol('LOGGING_OPTIONS');
+export const DEFAULT_LOG_FORMAT = 'text';
+export function normalizeOptions(o: LoggingOptions): LoggingOptions {
+  if ('writer' in o) throw new Error('Use destination.write(line) instead of writer.write(record)');
   if (!o.serviceName?.trim()) throw new Error('serviceName is required');
   if (o.slowThresholdMs !== undefined && (!Number.isFinite(o.slowThresholdMs) || o.slowThresholdMs < 0)) throw new Error('Invalid slowThresholdMs');
-  const format = o.format ?? 'json';
+  const format = o.format ?? DEFAULT_LOG_FORMAT;
   if (format !== 'json' && format !== 'text') throw new Error('Invalid log format');
   return {
     ...o,

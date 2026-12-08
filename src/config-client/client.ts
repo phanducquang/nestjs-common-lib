@@ -7,7 +7,7 @@ const DEFAULT_PROFILES = ['default'];
 
 function requestUrl(uri: URL, name: string, profiles: readonly string[], label?: string): URL {
   const url = new URL(uri);
-  const segments = [encodeURIComponent(name), profiles.map(encodeURIComponent).join(',')];
+  const segments = [name.split(',').map(encodeURIComponent).join(','), profiles.map(encodeURIComponent).join(',')];
   if (label) segments.push(encodeURIComponent(label.replaceAll('/', '(_)')));
   url.pathname = url.pathname.replace(/\/+$/, '') + '/' + segments.join('/');
   return url;

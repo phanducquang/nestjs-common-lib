@@ -1,9 +1,11 @@
 import type { LogPrincipal, LogRecord } from './options';
 
+function escapeCodePoint(character: string): string {
+  return `\\u{${character.codePointAt(0)!.toString(16)}}`;
+}
+
 function escapeText(value: unknown): string {
-  return String(value).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\\\[\]()]/gu, character => {
-    return `\\u{${character.codePointAt(0)!.toString(16)}}`;
-  });
+  return String(value).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\\\[\]()]/gu, escapeCodePoint);
 }
 
 export function formatTextLog(record: LogRecord, loggerName: string): string {
@@ -18,7 +20,9 @@ export function formatTextLog(record: LogRecord, loggerName: string): string {
     const aborted = outcome === 'aborted';
     const status = statusCode ?? (aborted ? 'ABORTED' : '-');
     const identity = principal as LogPrincipal | undefined;
-    const user = identity ? `${escapeText(identity.name)}(${escapeText(identity.id)})` : 'anonymous(-1)';
+    const user = typeof identity?.name === 'string' && (typeof identity.id === 'string' || typeof identity.id === 'number')
+      ? `${escapeText(identity.name)}(${escapeText(identity.id)})`
+      : 'anonymous(-1)';
     const duration = typeof durationMs === 'number' ? `${Math.round(durationMs)}ms` : '-';
     const suffix = aborted && statusCode !== undefined ? '[aborted]' : '';
     return `${prefix}[${escapeText(status)}][${user}][${escapeText(method)} ${escapeText(path)}][${duration}]${suffix}`;
@@ -29,7 +33,17 @@ export function formatTextLog(record: LogRecord, loggerName: string): string {
   }
 
   const { message, ...attributes } = fields;
+  let stackText = '';
+  const err = attributes.err;
+  if (typeof err === 'object' && err !== null
+    && 'stack' in err && typeof err.stack === 'string' && err.stack) {
+    const { stack, ...errorDetails } = err;
+    attributes.err = errorDetails;
+    stackText = '\n' + stack.split(/\r\n|[\r\n]/)
+      .map(line => '    ' + line.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, escapeCodePoint))
+      .join('\n');
+  }
   const text = message === undefined ? '' : ` ${escapeText(message)}`;
   const details = Object.keys(attributes).length ? ` ${escapeText(JSON.stringify(attributes))}` : '';
-  return `${prefix}[${escapeText(event)}]${text}${details}`;
+  return `${prefix}[${escapeText(event)}]${text}${details}${stackText}`;
 }

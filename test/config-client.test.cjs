@@ -6,7 +6,7 @@ const { test } = require('node:test');
 const { Module } = require('@nestjs/common');
 const { NestFactory } = require('@nestjs/core');
 const {
-  AopLogModule, AopLogger, SpringCloudConfigModule, SpringCloudConfigService, loadSpringCloudConfig,
+  LoggingModule, AppLogger, SpringCloudConfigModule, SpringCloudConfigService, loadSpringCloudConfig,
 } = require('../dist');
 const { normalizeOptions } = require('../dist/config-client/options');
 
@@ -50,6 +50,13 @@ test('normalizes bootstrap aliases and rejects unsupported imports, URIs and cre
   assert.equal(normalized.optional, false);
   assert.equal(normalizeOptions({}, { SPRING_CLOUD_CONFIG_ENABLED: 'false' }).enabled, false);
   assert.equal(normalizeOptions({ name: 'nest' }, {}).uris[0].href, 'http://localhost:8888/');
+  const namesFromEnv = {
+    SPRING_CLOUD_CONFIG_NAME: 'fin-knowledge, shared-db',
+    SPRING_APPLICATION_NAME: 'local-service',
+  };
+  assert.equal(normalizeOptions({}, namesFromEnv).name, 'fin-knowledge,shared-db');
+  assert.equal(normalizeOptions({ name: 'explicit' }, namesFromEnv).name, 'explicit');
+  assert.equal(normalizeOptions({}, { SPRING_APPLICATION_NAME: 'local-service' }).name, 'local-service');
   for (const importValue of [
     'file:test', 'configserver:https://a.test?fail-fast=true', 'configserver:https://a.test,configserver:https://b.test',
   ]) {
@@ -60,9 +67,27 @@ test('normalizes bootstrap aliases and rejects unsupported imports, URIs and cre
     { labels: '..' }, { profiles: 'dev/remote' }, { timeoutMs: 0 }, { retry: { maxAttempts: 0 } },
     { username: 'user' }, { headers: { accept: 'text/plain' } },
     { uris: 'http://example.test', headers: { authorization: 'Bearer token' } },
+    { name: 'valid,../invalid' }, { name: 'valid,,other' }, { name: 'valid,..' },
   ]) {
     assert.throws(() => normalizeOptions({ name: 'nest', ...options }, {}), hasCode('options'));
   }
+});
+
+test('uses all configured names in one server request per profile phase', async t => {
+  const server = await serve(t, (_req, res) => reply(res, [{ 'pool.size': 12 }, { 'pool.size': 8 }]));
+  const previous = process.env.SPRING_CLOUD_CONFIG_NAME;
+  t.after(() => {
+    if (previous === undefined) delete process.env.SPRING_CLOUD_CONFIG_NAME;
+    else process.env.SPRING_CLOUD_CONFIG_NAME = previous;
+  });
+  process.env.SPRING_CLOUD_CONFIG_NAME = 'fin-knowledge, shared-db';
+  const snapshot = await loadSpringCloudConfig({ uris: server.uri, profiles: 'prod', labels: 'main' });
+  assert.deepEqual(server.requests.map(request => request.url), [
+    '/config/fin-knowledge,shared-db/default/main',
+    '/config/fin-knowledge,shared-db/prod/main',
+  ]);
+  assert.equal(snapshot.metadata().name, 'fin-knowledge,shared-db');
+  assert.equal(snapshot.require('pool.size'), 12);
 });
 
 test('without SPRING_CONFIG_IMPORT, the loader and Nest module use only env and issue no requests', async t => {
@@ -86,13 +111,24 @@ test('without SPRING_CONFIG_IMPORT, the loader and Nest module use only env and 
     assert.equal(snapshot.get('CLIENT_ENV_FIXTURE'), 'changed-after-creation');
 
     process.env.SPRING_CONFIG_IMPORT = '  ';
-    class App {}
-    Module({ imports: [SpringCloudConfigModule.forRootAsync({
+    const records = [];
+    const destination = {
+      write(line) { records.push(JSON.parse(line)); },
+    };
+    const remote = SpringCloudConfigModule.forRootAsync({
       useFactory() { assert.fail('remote options factory was invoked'); },
+    });
+    class App {}
+    Module({ imports: [remote, LoggingModule.forRootAsync({
+      imports: [remote], inject: [SpringCloudConfigService],
+      useFactory: config => ({ serviceName: config.require('CLIENT_ENV_FIXTURE'), format: 'json', destination }),
     })] })(App);
     const app = await NestFactory.createApplicationContext(App, { logger: false, abortOnError: false });
     try {
       assert.equal(app.get(SpringCloudConfigService).require('CLIENT_ENV_FIXTURE'), 'changed-after-creation');
+      app.get(AppLogger).info('startup with env');
+      assert.equal(records[0].service, 'changed-after-creation');
+      assert.equal(records[0].msg, 'startup with env');
     } finally {
       await app.close();
     }
@@ -258,11 +294,14 @@ test('Nest async providers and logging share config, and an optional app listens
     imports: [Local], inject: [localToken], useFactory: async options => options,
   });
   const records = [];
+  const destination = {
+    write(line) { records.push(JSON.parse(line)); },
+  };
   class App {}
   Module({
-    imports: [remote, AopLogModule.forRootAsync({
+    imports: [remote, LoggingModule.forRootAsync({
       imports: [remote], inject: [SpringCloudConfigService],
-      useFactory: config => ({ serviceName: config.require('app.service'), writer: { write: record => records.push(record) } }),
+      useFactory: config => ({ serviceName: config.require('app.service'), format: 'json', destination }),
     })],
     providers: [{ provide: 'copy', inject: [SpringCloudConfigService], useFactory: config => config }],
   })(App);
@@ -270,8 +309,9 @@ test('Nest async providers and logging share config, and an optional app listens
   t.after(() => first.close());
   const config = first.get(SpringCloudConfigService);
   assert.equal(config, first.get('copy'));
-  first.get(AopLogger).info('startup');
+  first.get(AppLogger).info('startup');
   assert.equal(records[0].service, 'loaded-from-config');
+  assert.equal(records[0].msg, 'startup');
   assert.equal(server.requests.length, 1);
 
   class LocalOnly {}

@@ -1,17 +1,26 @@
-# NestJS AOP Log
+# NestJS Common Lib
 
-HTTP lifecycle logs and request correlation for NestJS 11 on Node 22+. Supports the Express and Fastify HTTP/1.1 adapters.
+`@internal/nestjs-common-lib` provides reusable infrastructure modules for NestJS 11 applications on Node.js 22 and later. Applications register the modules they need.
+
+- **Logging** provides HTTP lifecycle logs, request correlation, and an injectable application logger. Fastify is the primary adapter in the examples, with support for Express too. Pino provides JSON and Spring-style text output over HTTP/1.1.
+- **Configuration** provides a Spring Cloud Config Client for applications that share a Config Server with Java services. Set `SPRING_CONFIG_IMPORT` to load remote configuration.
 
 [Hướng dẫn sử dụng tiếng Việt](<Hướng dẫn sử dụng.md>)
 
-## Usage
+## HTTP and application logging
+
+If your NestJS 11 app needs the Fastify adapter, install it in the app.
+
+```sh
+npm install '@nestjs/platform-fastify@^11'
+```
 
 ```ts
 import { Module } from '@nestjs/common';
-import { AopLogModule } from '@internal/nestjs-aop-log';
+import { LoggingModule } from '@internal/nestjs-common-lib';
 
 @Module({
-  imports: [AopLogModule.forRoot({
+  imports: [LoggingModule.forRoot({
     serviceName: 'explorer-api',
     excludePaths: ['/health', '/metrics'],
     slowThresholdMs: 1000,
@@ -20,32 +29,42 @@ import { AopLogModule } from '@internal/nestjs-aop-log';
 export class AppModule {}
 ```
 
-In `main.ts`, before `app.init()` or `app.listen()`:
+In `main.ts`, create the app with `FastifyAdapter` and install the logging hook before `app.init()` or `app.listen()`.
 
 ```ts
 import { NestFactory } from '@nestjs/core';
-import { installAopLog } from '@internal/nestjs-aop-log';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { installHttpLogging } from '@internal/nestjs-common-lib';
 import { AppModule } from './app.module';
 
-const app = await NestFactory.create(AppModule);
-installAopLog(app);
-await app.listen(3000);
+async function bootstrap() {
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule,
+    new FastifyAdapter(),
+  );
+  installHttpLogging(app);
+  await app.listen(3000, '127.0.0.1');
+}
+
+void bootstrap();
 ```
 
-For Fastify, pass `new FastifyAdapter()` from `@nestjs/platform-fastify` as the second argument to `NestFactory.create`. Register the global module once per app. Use `AopLogModule.forRootAsync({ imports, inject, useFactory })` for injected configuration. You can also install the hook with `app.get(HttpLogLifecycle).install(app)`.
+Register the global module once per app. Use `LoggingModule.forRootAsync({ imports, inject, useFactory })` for injected configuration. You can also install the hook with `app.get(HttpLogLifecycle).install(app)`.
 
-Inject `AopLogger` for application logs via `info`, `warn`, `error` and `debug`, each accepting a message and optional fields. Inject `TraceContextService` to read the current request ID with `getRequestId()`. The default writer emits one JSON record per line to stdout. Supply `writer: { write(record) { /* send to your logger */ } }` for a synchronous adapter. Writer exceptions are isolated from the request.
+Inject `AppLogger` for application logs via `info`, `warn`, `error` and `debug`, each accepting a message and optional fields. Pass an exception as `{ err }` to include its message and stack with `logger.error('Operation failed', { err })`. Inject `TraceContextService` to read the current request ID with `getRequestId()`. Pino writes Spring-style text to stdout by default. Set `level` and `redact` in `LoggingModule.forRoot()` or `forRootAsync()` to filter and redact either output format. A custom `destination.write(line)` receives the final line. Synchronous destination exceptions are isolated from the request.
 
-The integration emits `http.request.started` and `http.request.completed` by default, with one terminal event per request. The terminal event includes `durationMs`, `slow`, `outcome`, the status sent to the client when available, and controller and handler names when available. SSE requests log completion when the stream ends or the client disconnects. `excludePaths` matches exact paths and suppresses automatic HTTP events. `logRequestStart` and `logRequestEnd` control those events independently.
+Pino is installed with the library. Set `format: 'json'` for JSON output with numeric `level` and application messages in `msg`. [Fastify and Pino example](<Hướng dẫn sử dụng.md#lọc-và-che-dữ-liệu-bằng-pino>)
+
+The default text format emits one terminal event per request. JSON enables both `http.request.started` and `http.request.completed` by default. The terminal event includes `durationMs`, `slow`, `outcome`, the status sent to the client when available, and controller and handler names when available. SSE requests log completion when the stream ends or the client disconnects. `excludePaths` matches exact paths and suppresses automatic HTTP events. `logRequestStart` and `logRequestEnd` control those events independently.
 
 The response includes `x-request-id`. Enable `trustIncomingRequestId` only behind a trusted proxy that supplies the header. Accepted IDs contain 1–128 ASCII letters, digits, or `_.:-`. Automatically generated HTTP logs omit bodies, query strings, headers, error messages and stacks. Paths and application log fields can contain sensitive data.
 
 ## Text access logs
 
-Set `format: 'text'` in `forRoot()` or `forRootAsync()` to write one access line to stdout when a request ends. Set `logRequestStart: true` to add a start line. Application logs use the same prefix with their event, message and fields.
+The default `format: 'text'` writes one access line to stdout when a request ends. Set `logRequestStart: true` to add a start line. Application logs use the same prefix with the `[application.log]` event label, message and fields. An `err.stack` is written on indented continuation lines.
 
 ```ts
-AopLogModule.forRoot({
+LoggingModule.forRoot({
   serviceName: 'fin-knowledge',
   format: 'text',
   resolvePrincipal(request) {
@@ -55,7 +74,7 @@ AopLogModule.forRoot({
 });
 ```
 
-The synchronous resolver reads `request.user` after the application's authentication middleware or guard has populated it. It receives the Express request or Fastify request wrapper. Choose which name and ID are suitable for your logs. When the resolver is omitted, returns no valid identity, or throws, the text output shows `anonymous(-1)`.
+The synchronous resolver receives the Fastify request wrapper and reads `request.user` after the authentication hook or Nest guard has populated it. With Express, it receives the Express request. Choose which name and ID are suitable for your logs. When the resolver is omitted, returns no valid identity, or throws, the text output shows `anonymous(-1)`.
 
 ```text
 2026-12-03T09:01:24.082Z  INFO 1 --- [fin-knowledge] [req:05221353-9fd2-4949-9a24-29e6b8055999] HttpLogLifecycle                         : [200][customer@example.test(user-42)][GET /fin-knowledge/finance/trend-industry][125ms]
@@ -63,22 +82,25 @@ The synchronous resolver reads `request.user` after the application's authentica
 
 `loggerName` sets the label before the colon and defaults to `HttpLogLifecycle`. The request ID matches the response header `x-request-id`. Durations are rounded to whole milliseconds in text. A connection closed before sending headers shows `[ABORTED]`. If headers were sent, the status appears in its usual position and the line ends with `[aborted]`. Control characters and brackets in dynamic text are escaped.
 
-JSON remains the default. A configured `writer` takes precedence over stdout formatting and receives structured records. When `resolvePrincipal` returns a valid identity, the completion record includes `principal: { name, id }`.
+When `resolvePrincipal` returns a valid identity, the JSON completion record includes `principal: { name, id }`. Pino applies configured redaction before writing JSON or formatting text.
 
 ## Spring Cloud Config Client
 
 A NestJS service can read the JSON Environment endpoint of the same Spring Cloud Config Server used by Java services. Set `SPRING_CONFIG_IMPORT` to activate remote loading at startup. When the variable is missing or blank, `SpringCloudConfigService` reads the local environment by exact key. In that mode, the module skips its async options factory, remote validation and HTTP requests.
 
 ```dotenv
-SPRING_APPLICATION_NAME=fin-knowledge
+SPRING_APPLICATION_NAME=fin-knowledge-api
+SPRING_CLOUD_CONFIG_NAME=fin-knowledge
 SPRING_PROFILES_ACTIVE=prod,postgres
 SPRING_CONFIG_IMPORT=configserver:https://config.example.test/config
 SPRING_CLOUD_CONFIG_LABEL=main
 ```
 
+`SPRING_CLOUD_CONFIG_NAME` maps to `spring.cloud.config.name` and selects the application segment sent to Config Server. The client uses the TypeScript option `name` first, then `SPRING_CLOUD_CONFIG_NAME`, then `SPRING_APPLICATION_NAME`. Use a comma-separated value such as `fin-knowledge,shared-db` to request multiple configuration names in the same call for each profile. [Spring Cloud Config Client reference](https://docs.spring.io/spring-cloud-config/reference/client.html#_locating_remote_configuration_resources)
+
 ```ts
 import { Module } from '@nestjs/common';
-import { SpringCloudConfigModule } from '@internal/nestjs-aop-log';
+import { SpringCloudConfigModule } from '@internal/nestjs-common-lib';
 
 @Module({
   imports: [
@@ -93,10 +115,10 @@ export class AppModule {}
 Inject `SpringCloudConfigService` into providers to call `get('database.host')`, `require('database.host')` or `metadata()`. Keys use their exact names, including dots and array indexes. Returned values retain their JSON types. For feature modules, import the same dynamic module instance that the root uses.
 
 ```ts
-import { AopLogModule, SpringCloudConfigModule, SpringCloudConfigService } from '@internal/nestjs-aop-log';
+import { LoggingModule, SpringCloudConfigModule, SpringCloudConfigService } from '@internal/nestjs-common-lib';
 
 const remote = SpringCloudConfigModule.forRoot();
-const logging = AopLogModule.forRootAsync({
+const logging = LoggingModule.forRootAsync({
   imports: [remote],
   inject: [SpringCloudConfigService],
   useFactory: (config: SpringCloudConfigService) => ({

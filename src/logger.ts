@@ -1,21 +1,31 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { AOP_LOG_OPTIONS, AopLogOptions, LogRecord } from './options';
+import { LOGGING_OPTIONS, LoggingOptions, LogRecord } from './options';
 import { TraceContextService } from './context';
-import { formatTextLog } from './text-formatter';
+import { createLoggingBackend } from './pino-writer';
 @Injectable()
-export class AopLogger {
-  constructor(@Inject(AOP_LOG_OPTIONS) private readonly options: AopLogOptions, private readonly context: TraceContextService) {}
+export class AppLogger {
+  private readonly backend: ReturnType<typeof createLoggingBackend>;
+
+  constructor(@Inject(LOGGING_OPTIONS) private readonly options: LoggingOptions, private readonly context: TraceContextService) {
+    this.backend = createLoggingBackend(options);
+  }
+
   emit(level: LogRecord['level'], event: string, fields: Record<string, unknown> = {}, requestId = this.context.getRequestId()): void {
     try {
-      const record: LogRecord = {...fields, level, event, timestamp: new Date().toISOString(), service: this.options.serviceName, requestId};
-      if (this.options.writer) {
-        this.options.writer.write(record);
+      if (!this.backend.isLevelEnabled(level)) return;
+      const record: Record<string, unknown> = {
+        ...fields, event, timestamp: new Date().toISOString(), service: this.options.serviceName, requestId,
+      };
+      // Pino owns the wire keys for the level and message.
+      delete record.level;
+      delete record.msg;
+      const { message } = record;
+      if (event === 'application.log' && typeof message === 'string') {
+        delete record.message;
+        this.backend[level](record, message);
         return;
       }
-      const line = this.options.format === 'text'
-        ? formatTextLog(record, this.options.loggerName ?? 'HttpLogLifecycle')
-        : JSON.stringify(record);
-      process.stdout.write(line + '\n');
+      this.backend[level](record);
     } catch { /* Logging failure must not replace business response. */ }
   }
   info(message: string, fields: Record<string, unknown> = {}): void { this.emit('info', 'application.log', {...fields, message}); }

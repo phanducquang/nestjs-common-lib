@@ -1,7 +1,7 @@
 {
-  "name": "@internal/nestjs-aop-log",
+  "name": "@internal/nestjs-common-lib",
   "version": "0.1.0",
-  "description": "NestJS HTTP lifecycle logging and request correlation",
+  "description": "Reusable NestJS modules for HTTP and application logging, request correlation, and Spring Cloud Config",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
@@ -22,6 +22,9 @@
     "@nestjs/core": "^11.0.0",
     "rxjs": "^7.8.0",
     "reflect-metadata": "^0.2.0"
+  },
+  "dependencies": {
+    "pino": "^10.4.0"
   },
   "devDependencies": {
     "@nestjs/common": "^11.0.0",

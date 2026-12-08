@@ -1,21 +1,27 @@
-# Kế hoạch NestJS AOP Logging
+# Kế hoạch NestJS Common Lib
+
+`@internal/nestjs-common-lib` cung cấp các module hạ tầng có thể dùng lại giữa các dự án NestJS 11 chạy trên Node.js 22 trở lên. Ứng dụng đăng ký module theo nhu cầu. Phạm vi hiện tại gồm ghi log HTTP, log ứng dụng và đọc cấu hình từ Spring Cloud Config Server.
+
+## Kế hoạch tích hợp Pino
+
+Pino xử lý log HTTP và log ứng dụng. `format` chọn đầu ra JSON hoặc text kiểu Spring. [Thiết kế chuyển đổi và kiểm chứng](docs/PINO-SPRING-TEXT-PLAN.md)
 
 ## Kế hoạch Spring Cloud Config Client
 
 Thiết kế module cấu hình dùng chung Spring Cloud Config Server với các service Java, gồm hợp đồng HTTP, bootstrap NestJS, thứ tự ưu tiên, xử lý lỗi và bộ kiểm thử đối chứng. [Kế hoạch triển khai chi tiết](docs/SPRING-CLOUD-CONFIG-CLIENT-PLAN.md)
 
-## Mục tiêu và phạm vi
-- Package `@internal/nestjs-aop-log` (tên tạm), NestJS 11, Node >=22, TypeScript, Fastify ưu tiên, Express tương thích qua adapter. Không xây AOP tổng quát, database log, hay distributed tracing tự chế.
+## Phạm vi module logging
+- Hỗ trợ Fastify và Express qua adapter. Ví dụ sử dụng ưu tiên Fastify.
 - Tự động log HTTP started/completed (một terminal event/request), status cuối, duration monotonic, outcome success/client_error/server_error/aborted, requestId, controller/handler nếu có. Không log body, query, headers, error message/stack mặc định. Không nhận requestId từ bên ngoài mặc định; cho phép opt-in với kiểm tra định dạng. Không gọi requestId là traceId chuẩn.
-- Logger injectable và AsyncLocalStorage; writer synchronous contract, không làm hỏng request nếu writer ném lỗi; stdout JSON mặc định, custom adapter (Pino etc). Không log trực tiếp DB. Không bảo đảm delivery khi process crash.
+- Logger injectable và AsyncLocalStorage. Pino lọc mức và che dữ liệu trước khi ghi JSON hoặc text. `destination.write(line)` nhận dòng đã định dạng và lỗi đồng bộ được cô lập khỏi request.
 - Exclude exact paths; slow threshold; `forRoot` / `forRootAsync`; public API; một registration mỗi app; HTTP only. SSE log khi kết thúc/ngắt, không giới hạn timeout.
 
-## Kiến trúc
+### Kiến trúc logging
 - Context service singleton (ALS), HTTP lifecycle component đăng ký sớm trước app.init/listen qua `app.get(HttpLogLifecycle).install(app)` hoặc helper. Express app.use; Fastify onRequest hook. Explicit bootstrap được chọn thay vì middleware route wildcard để bao phủ 404, malformed body và Guard. Interceptor toàn cục APP_INTERCEPTOR chỉ bổ sung metadata/lỗi, không ghi completion. Native response finish/close dedup; closure giữ context, raw status, không ghi status giả khi chưa gửi headers.
 - Module options + injection tokens, logger writer, context API, interceptor, lifecycle, public exports. Nest packages/rxjs là peers; dependencies dev cho test.
 - `requestId` response header x-request-id, chỉ dùng inbound ID nếu trust opt-in. Không serialize request/response raw.
 
-## Các phase và acceptance criteria
+### Các giai đoạn triển khai logging
 - [x] P0: PLAN.md, scaffold, dependency policy, gitignore, Graphify G0.
 - [x] P1: options, ALS, logger, HTTP lifecycle, interceptor, module; unit test; Graphify G1.
 - [x] P2: integration Express/Fastify: 200, 201, 400 validation, 403 guard, 404, 500, malformed JSON, concurrent context, excluded path, writer error, aborted connection, no duplicate; Graphify G2 sau integration/release config.
@@ -24,7 +30,7 @@ Thiết kế module cấu hình dùng chung Spring Cloud Config Server với cá
 
 ## Kế hoạch định dạng access log dạng văn bản
 
-`AopLogModule.forRoot()` và `forRootAsync()` hỗ trợ `format: 'text'`. Khi bật, stdout ghi một dòng access log lúc request kết thúc. Mặc định của chế độ này là tắt log bắt đầu. `logRequestStart: true` vẫn bật được nếu ứng dụng cần. Cấu hình hiện có tiếp tục dùng `format: 'json'` với hai sự kiện HTTP mặc định. `writer.write(record)` có ưu tiên và luôn nhận bản ghi có cấu trúc.
+`LoggingModule.forRoot()` và `forRootAsync()` mặc định dùng `format: 'text'` và ghi một dòng access log lúc request kết thúc. Đặt `logRequestStart: true` để thêm dòng bắt đầu. Chọn `format: 'json'` để dùng JSON, mặc định ghi cả hai sự kiện HTTP ở chế độ đó. Cả hai định dạng đi qua Pino và có thể chuyển đầu ra sang `destination`.
 
 ### Định dạng đầu ra
 
@@ -45,7 +51,7 @@ Thiết kế module cấu hình dùng chung Spring Cloud Config Server với cá
 
 ### Các bước triển khai
 
-- [x] Thêm tùy chọn và formatter stdout trong `AopLogger`. Định dạng dòng access log từ `http.request.completed` hiện có. Dùng cùng phần đầu dòng cho `application.log` và sự kiện bắt đầu khi được bật, với nội dung phù hợp từng sự kiện. Giữ mức `WARN` cho 4xx, request chậm hoặc ngắt kết nối, và `ERROR` cho 5xx đã hoàn tất.
+- [x] Thêm tùy chọn và formatter stdout trong `AppLogger`. Định dạng dòng access log từ `http.request.completed` hiện có. Dùng cùng phần đầu dòng cho `application.log` và sự kiện bắt đầu khi được bật, với nội dung phù hợp từng sự kiện. Giữ mức `WARN` cho 4xx, request chậm hoặc ngắt kết nối, và `ERROR` cho 5xx đã hoàn tất.
 - [x] Thêm `resolvePrincipal(request)` tùy chọn, đồng bộ, trả về `{ name, id }` lấy từ danh tính đã được middleware hoặc guard xác minh. Gọi lúc tạo bản ghi kết thúc với request Express hoặc wrapper Fastify tương ứng để đọc được danh tính kể cả khi guard chặn trước controller. Nếu thiếu danh tính, dữ liệu không hợp lệ hoặc resolver ném lỗi, dùng `anonymous(-1)`. Ứng dụng chỉ trả về email nếu chủ động chọn ghi email. Không đọc token hoặc header xác thực để suy ra danh tính.
 - [x] Giữ một bản ghi kết thúc mỗi request bằng cơ chế `finish`/`close` hiện có. Với ngắt kết nối trước khi gửi headers, in `[ABORTED]` ở ô status. Nếu ngắt sau khi gửi status, giữ status đó và thêm `[aborted]` cuối dòng. Với trường hợp khác thiếu status, in `[-]`. Chuyển ký tự xuống dòng, ký tự điều khiển và dấu phân cách trong giá trị động sang dạng an toàn để mỗi sự kiện chiếm đúng một dòng.
 - [x] Kiểm thử formatter theo từng dòng mẫu và chạy integration trên cả Express lẫn Fastify. Bao phủ 200 có danh tính và anonymous, 401/403 bị guard chặn, 404, 500, request chậm, ngắt trước/sau headers, request đồng thời và dữ liệu chứa ký tự xuống dòng. Kiểm tra hồi quy mặc định JSON, `writer` tùy chỉnh, `excludePaths` và header `x-request-id`.

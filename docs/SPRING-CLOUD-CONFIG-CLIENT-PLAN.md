@@ -43,8 +43,8 @@ Package hiện tại export API Config Client. Đăng ký `SpringCloudConfigModu
 ```ts
 import { Module } from '@nestjs/common';
 import {
-  AopLogModule, SpringCloudConfigModule, SpringCloudConfigService,
-} from '@internal/nestjs-aop-log';
+  LoggingModule, SpringCloudConfigModule, SpringCloudConfigService,
+} from '@internal/nestjs-common-lib';
 
 const remote = SpringCloudConfigModule.forRoot({
   defaults: { 'observability.service-name': 'fin-knowledge' },
@@ -54,7 +54,7 @@ const remote = SpringCloudConfigModule.forRoot({
 @Module({
   imports: [
     remote,
-    AopLogModule.forRootAsync({
+    LoggingModule.forRootAsync({
       imports: [remote],
       inject: [SpringCloudConfigService],
       useFactory: (cfg: SpringCloudConfigService) => ({
@@ -74,7 +74,7 @@ Cùng một instance dynamic module được tái sử dụng để Nest chia s�
 
 | Option | Đầu vào tương thích | Quy ước MVP |
 | --- | --- | --- |
-| `name` | `SPRING_CLOUD_CONFIG_NAME`, kế đến `SPRING_APPLICATION_NAME` | Một tên ứng dụng, bắt buộc khi bật để tránh đọc nhầm config |
+| `name` | `SPRING_CLOUD_CONFIG_NAME` tương ứng `spring.cloud.config.name`, sau đó là `SPRING_APPLICATION_NAME` | Một tên hoặc chuỗi tên phân cách bằng dấu phẩy theo thứ tự gửi tới server. Bắt buộc có giá trị khi tải remote |
 | `profiles` | `SPRING_CLOUD_CONFIG_PROFILE`, kế đến `SPRING_PROFILES_ACTIVE` | Trim, bỏ trùng giữ thứ tự, mặc định `default` |
 | `labels` | `SPRING_CLOUD_CONFIG_LABEL` | Một hoặc nhiều label theo thứ tự fallback, bỏ trống thì bỏ segment |
 | `uris` | `SPRING_CONFIG_IMPORT`, `SPRING_CLOUD_CONFIG_URI` | `SPRING_CONFIG_IMPORT` là điều kiện bật remote. URL trong import thắng URI. Import thiếu URL dùng danh sách URI, tiếp đến `http://localhost:8888` |
@@ -124,7 +124,7 @@ Kết quả remote phải là `pool.size=12`, `feature.enabled=false`, `pool.min
 
 Khi một vòng có cả 404 và lỗi tạm thời mà không có phản hồi thành công, xử lý như lỗi tạm thời của label hiện tại. Khi bật retry, mặc định đề xuất 3 vòng tổng cộng (tính cả vòng đầu), backoff 250 ms nhân 2, tối đa 2 giây mỗi khoảng chờ. Giới hạn tổng bootstrap mặc định 30 giây cho mọi label, replica, pha và khoảng chờ; giới hạn từng request lấy min với thời gian còn lại. Từ chối số lần thử hoặc timeout không hợp lệ. Khi optional thất bại ở pha active, bỏ toàn bộ remote snapshot để tránh chạy production bằng cấu hình default một phần.
 
-Ghi chẩn đoán bằng Nest Logger hoặc callback cục bộ với mã lỗi, app, profile, label, HTTP status và thời gian. Loại thông tin xác thực, response body, giá trị key và header khỏi cả log lẫn exception public. Không cần AopLogger trong đường bootstrap. MVP nạp lại khi ứng dụng khởi động lại; refresh thủ công, Spring Cloud Bus, discovery, mTLS chuyên biệt và cache đĩa thuộc các bước mở rộng theo hạ tầng.
+Ghi chẩn đoán bằng Nest Logger hoặc callback cục bộ với mã lỗi, app, profile, label, HTTP status và thời gian. Loại thông tin xác thực, response body, giá trị key và header khỏi cả log lẫn exception public. Không cần AppLogger trong đường bootstrap. MVP nạp lại khi ứng dụng khởi động lại; refresh thủ công, Spring Cloud Bus, discovery, mTLS chuyên biệt và cache đĩa thuộc các bước mở rộng theo hạ tầng.
 
 ## 6. Thứ tự triển khai trong repository
 
@@ -133,7 +133,7 @@ Ghi chẩn đoán bằng Nest Logger hoặc callback cục bộ với mã lỗi,
 | 1. Hợp đồng | Tạo `src/config-client/options.ts`, `environment.ts`; mô tả public types, mã lỗi, validate env/options, precedence và fixture bên trên. Dùng Node 22, TypeScript strict. | Unit test table-driven cho URI import, profile, label, disabled, options sai. Chưa có HTTP ở bước này |
 | 2. Transport và loader | `src/config-client/client.ts`: `loadSpringCloudConfig(options?)`, dùng fetch + AbortController, local URL builder, phân loại lỗi, deadline, labels/replicas, hai pha. Cho phép inject fetch và delay nội bộ để kiểm thử. | HTTP stub xác nhận URL, thứ tự, số lượt gọi, prefix, headers và tổng thời gian. Log và lỗi không chứa secret đánh dấu trong fixture |
 | 3. Snapshot | `src/config-client/snapshot.ts`: merge, placeholder, metadata, requiredKeys và validate. Thuật toán thuần, độc lập Nest. | Fixture đúng kết quả, chống sửa snapshot, kiểm thử null/false/0, key có dấu chấm/chỉ số, vòng tham chiếu và pha thất bại |
-| 4. Nest DI | `src/config-client/module.ts`, `service.ts` và export bổ sung qua `src/index.ts`. Một async provider singleton cho snapshot trên mỗi app/registration. `forRoot`, `forRootAsync`, `forSnapshot` dùng chung service. Đăng ký rõ ràng qua imports. | Hai consumer khởi tạo đồng thời dùng cùng snapshot và chỉ fetch một chuỗi. Hai app trong cùng process có thể dùng hai server/profile khác nhau. App chỉ import AopLogModule không tạo outbound request |
+| 4. Nest DI | `src/config-client/module.ts`, `service.ts` và export bổ sung qua `src/index.ts`. Một async provider singleton cho snapshot trên mỗi app/registration. `forRoot`, `forRootAsync`, `forSnapshot` dùng chung service. Đăng ký rõ ràng qua imports. | Hai consumer khởi tạo đồng thời dùng cùng snapshot và chỉ fetch một chuỗi. Hai app trong cùng process có thể dùng hai server/profile khác nhau. App chỉ import LoggingModule không tạo outbound request |
 | 5. Đối chứng | `test/config-client*.test.cjs` dùng Node test runner như repo. Fixture liên thông dùng Spring Config Server thật với native backend và file YAML cục bộ, cùng một Java Config Client tối giản. Ghi phiên bản Boot/Cloud BOM/Config Server cụ thể và lệnh chạy fixture trong tài liệu test. | Cùng app/profiles/label cho cùng giá trị hiệu lực trên tập key chung; lưu kết quả và phiên bản. Chạy thêm với staging nếu được cung cấp endpoint và quyền đọc |
 | 6. Bàn giao | Thêm README cho cấu hình tối thiểu, Basic Auth, CA, fallback và dùng với logging/DB; ví dụ cho endpoint không cần HTTP adapter. Giữ entry point CommonJS và declarations hiện có. | `npm test`, `npm run build`, `npm pack --dry-run`, smoke import từ tarball và `graphify update .`; bộ test logging hiện tại vẫn đạt |
 
@@ -156,6 +156,8 @@ node test/fixtures/spring-config/compare.cjs
 ```
 
 Script dựng server trên loopback, khởi chạy Java client và so sánh các key chung với kết quả từ `loadSpringCloudConfig`. Git fixture dùng repository tạm với nhánh `main` và `release/test`. Chạy `npm test` để xác minh hợp đồng HTTP, chính sách fallback và hành vi của provider trong ứng dụng Nest.
+
+Trên Spring Cloud Config 4.3.0 với Native backend, ở profile `prod`, cả Java và Nest trả `pool.size=12` cho `fin-knowledge,shared-db` và `pool.size=8` khi đảo thành `shared-db,fin-knowledge`.
 
 ### Kết quả xác minh
 

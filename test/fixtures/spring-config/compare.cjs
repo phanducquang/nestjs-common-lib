@@ -50,20 +50,21 @@ async function withServer(args, compare) {
 }
 
 const keys = ['pool.size', 'feature.enabled', 'pool.min', 'fixture.app-only', 'fixture.url'];
-async function compareClients(uri, name, profile, label) {
+async function compareClients(uri, name, profile, label, configName) {
   const args = ['-cp', classpath, 'fixture.ConfigReader',
     '--spring.config.import=configserver:' + uri, '--spring.application.name=' + name,
     '--spring.cloud.config.enabled=true', '--spring.main.banner-mode=off'];
   if (profile) args.push('--spring.profiles.active=' + profile);
   if (label) args.push('--spring.cloud.config.label=' + label);
+  if (configName) args.push('--spring.cloud.config.name=' + configName);
   const { stdout: output } = await execute('java', args, { env: javaEnv, encoding: 'utf8', timeout: 30000 })
     .catch(error => assert.fail(error.stdout + error.stderr || error.code));
   const match = /^FIXTURE_VALUES=(.*)$/m.exec(output);
   assert.ok(match, output);
   const spring = JSON.parse(match[1]);
-  const nest = await loadSpringCloudConfig({ name, uris: uri, profiles: profile, labels: label });
+  const nest = await loadSpringCloudConfig({ name: configName ?? name, uris: uri, profiles: profile, labels: label });
   assert.deepEqual(Object.fromEntries(keys.map(key => [key, nest.get(key)])), spring);
-  console.log(JSON.stringify({ name, profiles: nest.metadata().profiles, label: nest.metadata().label, values: spring }));
+  console.log(JSON.stringify({ name: nest.metadata().name, profiles: nest.metadata().profiles, label: nest.metadata().label, values: spring }));
   return nest;
 }
 
@@ -104,6 +105,10 @@ async function compareGit() {
     for (const profile of ['default', 'prod', 'prod,postgres', 'postgres,prod']) {
       await compareClients(uri, 'fin-knowledge', profile, 'main');
     }
+    const shared = await compareClients(uri, 'nest-fin-knowledge', 'prod', 'main', 'fin-knowledge,shared-db');
+    assert.equal(shared.require('pool.size'), 12);
+    const appLast = await compareClients(uri, 'nest-fin-knowledge', 'prod', 'main', 'shared-db,fin-knowledge');
+    assert.equal(appLast.require('pool.size'), 8);
     const config = await compareClients(uri, 'activation');
     assert.deepEqual(config.metadata().profiles, ['prod']);
     assert.equal(config.require('pool.size'), 21);

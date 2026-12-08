@@ -1,8 +1,8 @@
-export { AopLogModule } from './module';
-export { AopLogger } from './logger';
+export { LoggingModule } from './module';
+export { AppLogger } from './logger';
 export { TraceContextService, type RequestContext } from './context';
-export { HttpLogLifecycle, installAopLog } from './http-lifecycle';
-export type { AopLogOptions, AopLogAsyncOptions, LogPrincipal, LogRecord, LogWriter } from './options';
+export { HttpLogLifecycle, installHttpLogging } from './http-lifecycle';
+export type { LoggingOptions, LoggingAsyncOptions, LogPrincipal, LogRecord } from './options';
 
 export { loadSpringCloudConfig } from './config-client/client';
 export { SpringCloudConfigError, type ConfigErrorCode, type ConfigProperties, type ConfigValue } from './config-client/environment';

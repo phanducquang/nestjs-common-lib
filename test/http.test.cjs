@@ -6,7 +6,7 @@ const { Controller, Get, Post, Sse, Module, UseGuards, ForbiddenException, Inter
 const { NestFactory } = require('@nestjs/core');
 const { FastifyAdapter } = require('@nestjs/platform-fastify');
 const { Observable } = require('rxjs');
-const { AopLogModule, AopLogger, HttpLogLifecycle, TraceContextService, installAopLog } = require('../dist');
+const { LoggingModule, AppLogger, HttpLogLifecycle, TraceContextService, installHttpLogging } = require('../dist');
 const delay = ms => new Promise(r => setTimeout(r, ms));
 function route(cls, name, decorator) { decorator(cls.prototype, name, Object.getOwnPropertyDescriptor(cls.prototype, name)); }
 function createApp(module, platform) {
@@ -40,7 +40,7 @@ for (const platform of ['express','fastify']) test(`${platform}: lifecycle and c
     async slow() { await slowRequest; return {}; }
     stream() { return new Observable(subscriber => { subscriber.next({ data: 'ready' }); }); }
   }
-  Inject(AopLogger)(Api, undefined, 0); Inject(TraceContextService)(Api, undefined, 1);
+  Inject(AppLogger)(Api, undefined, 0); Inject(TraceContextService)(Api, undefined, 1);
   Controller()(Api);
   for (const name of ['ok','error','denied','health','slow']) route(Api, name, Get(name));
   Param('id', ParseIntPipe)(Api.prototype, 'validated', 0);
@@ -52,20 +52,22 @@ for (const platform of ['express','fastify']) test(`${platform}: lifecycle and c
   class Config {}
   Module({ providers: [{ provide: LOG_OPTIONS, useValue: {
     serviceName: 'test',
+    format: 'json',
     excludePaths: ['/health'],
     slowThresholdMs: 0,
-    writer: { write(record) {
+    destination: { write(line) {
+      const record = JSON.parse(line);
       records.push(record);
-      if (record.path === '/error') throw new Error('writer');
+      if (record.path === '/error') throw new Error('destination');
     } },
   } }], exports: [LOG_OPTIONS] })(Config);
   class App {}
-  Module({ controllers: [Api], imports: [AopLogModule.forRootAsync({
+  Module({ controllers: [Api], imports: [LoggingModule.forRootAsync({
     imports: [Config], inject: [LOG_OPTIONS], useFactory: async options => options,
   })] })(App);
   const app = await createApp(App, platform);
   try {
-    installAopLog(app);
+    installHttpLogging(app);
     app.get(HttpLogLifecycle).install(app);
     await app.listen(0,'127.0.0.1');
     const port = app.getHttpServer().address().port;
@@ -85,6 +87,7 @@ for (const platform of ['express','fastify']) test(`${platform}: lifecycle and c
       else {
         assert.equal(events.filter(r=>r.event==='http.request.started').length,1);
         const end = events.filter(r=>r.event==='http.request.completed'); assert.equal(end.length,1); assert.equal(end[0].statusCode,status); assert.ok(end[0].durationMs>=0);
+        assert.equal(end[0].level, status >= 500 ? 50 : 40);
         assert.equal(end[0].outcome, status >= 500 ? 'server_error' : status >= 400 ? 'client_error' : 'success');
         assert.equal(end[0].slow, true);
         assert.ok(!JSON.stringify(events).includes('secret'));
@@ -93,7 +96,7 @@ for (const platform of ['express','fastify']) test(`${platform}: lifecycle and c
     };
     const [a,b] = await Promise.all([send('/ok?token=secret',200,{headers:{'x-request-id':'untrusted'}}),send('/ok',200)]);
     assert.notEqual(a.id,b.id); assert.notEqual(a.id,'untrusted');
-    for (const item of [a,b]) { assert.deepEqual(JSON.parse(item.body),{before:item.id,after:item.id}); assert.ok(item.events.some(r=>r.message==='inside')); assert.ok(item.events.some(r=>r.handler==='ok')); }
+    for (const item of [a,b]) { assert.deepEqual(JSON.parse(item.body),{before:item.id,after:item.id}); assert.ok(item.events.some(r=>r.msg==='inside' && r.level===30)); assert.ok(item.events.some(r=>r.handler==='ok')); }
     await send('/created',201,{method:'POST',headers:{'content-type':'application/json'},body:'{"private":"secret"}'});
     const validation = await send('/validated/invalid',400);
     assert.ok(validation.events.some(r => r.handler === 'validated'));
@@ -141,19 +144,57 @@ for (const platform of ['express','fastify']) test(`${platform}: lifecycle and c
   }
 });
 
+test('fastify: Pino threshold filters successful requests and honors text start defaults', async () => {
+  const lines = [];
+  class Api {
+    ok() { return { ok: true }; }
+  }
+  Controller()(Api);
+  route(Api, 'ok', Get('ok'));
+  class App {}
+  Module({
+    controllers: [Api],
+    imports: [LoggingModule.forRoot({
+      serviceName: 'pino-filter',
+      format: 'text',
+      level: 'warn',
+      slowThresholdMs: Number.MAX_SAFE_INTEGER,
+      destination: { write(line) { lines.push(line); } },
+    })],
+  })(App);
+
+  const app = await createApp(App, 'fastify');
+  try {
+    installHttpLogging(app);
+    await app.init();
+    const ok = await app.inject('/ok');
+    assert.equal(ok.statusCode, 200);
+    assert.deepEqual(lines, []);
+
+    const missing = await app.inject('/missing');
+    assert.equal(missing.statusCode, 404);
+    assert.equal(lines.length, 1);
+    assert.ok(lines[0].includes(`[req:${missing.headers['x-request-id']}]`));
+    assert.match(lines[0], /Z  WARN .+\[404\]\[anonymous\(-1\)\]\[GET \/missing\]/);
+  } finally {
+    await app.close();
+  }
+});
+
 for (const platform of ['express', 'fastify']) test(`${platform}: validated inbound IDs when enabled`, { timeout: 10000 }, async () => {
   const records = [];
   class App {}
-  Module({ imports: [AopLogModule.forRoot({
+  Module({ imports: [LoggingModule.forRoot({
     serviceName: 'test',
+    format: 'json',
     trustIncomingRequestId: true,
     logRequestStart: undefined,
     logRequestEnd: undefined,
-    writer: { write(record) { records.push(record); } },
+    destination: { write(line) { records.push(JSON.parse(line)); } },
   })] })(App);
   const app = await createApp(App, platform);
   try {
-    installAopLog(app);
+    installHttpLogging(app);
     await app.listen(0, '127.0.0.1');
     const port = app.getHttpServer().address().port;
     for (const [incoming, accepted] of [['proxy.id:42', true], ['invalid/id', false], ['a'.repeat(129), false]]) {
@@ -219,9 +260,8 @@ for (const platform of ['express', 'fastify']) test(`${platform}: text access lo
     return true;
   } }));
   class App {}
-  Module({ controllers: [Api], imports: [AopLogModule.forRootAsync({ useFactory: async () => ({
+  Module({ controllers: [Api], imports: [LoggingModule.forRootAsync({ useFactory: async () => ({
     serviceName: 'fin-knowledge',
-    format: 'text',
     loggerName: 'AccessLog',
     excludePaths: ['/health'],
     slowThresholdMs: 500,
@@ -232,7 +272,7 @@ for (const platform of ['express', 'fastify']) test(`${platform}: text access lo
   }) })] })(App);
   const app = await createApp(App, platform);
   try {
-    installAopLog(app);
+    installHttpLogging(app);
     await app.listen(0, '127.0.0.1');
     const base = `http://127.0.0.1:${app.getHttpServer().address().port}`;
     async function send(path, status) {

@@ -2,16 +2,16 @@ import { Inject, Injectable, INestApplication } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { performance } from 'node:perf_hooks';
-import { AOP_LOG_OPTIONS, AopLogOptions, LogPrincipal } from './options';
+import { LOGGING_OPTIONS, LoggingOptions, LogPrincipal } from './options';
 import { RequestContext, TraceContextService } from './context';
-import { AopLogger } from './logger';
+import { AppLogger } from './logger';
 
 type Next = () => void;
 @Injectable()
 export class HttpLogLifecycle {
   private installed = false;
   private readonly requests = new WeakMap<IncomingMessage, RequestContext>();
-  constructor(@Inject(AOP_LOG_OPTIONS) private readonly options: AopLogOptions, private readonly context: TraceContextService, private readonly logger: AopLogger) {}
+  constructor(@Inject(LOGGING_OPTIONS) private readonly options: LoggingOptions, private readonly context: TraceContextService, private readonly logger: AppLogger) {}
   lookup(req: IncomingMessage): RequestContext | undefined { return this.requests.get(req); }
   install(app: INestApplication): void {
     if (this.installed) return;
@@ -89,4 +89,4 @@ export class HttpLogLifecycle {
     } catch { /* Identity lookup failure falls back to an anonymous access log. */ }
   }
 }
-export function installAopLog(app: INestApplication): void { app.get(HttpLogLifecycle).install(app); }
+export function installHttpLogging(app: INestApplication): void { app.get(HttpLogLifecycle).install(app); }

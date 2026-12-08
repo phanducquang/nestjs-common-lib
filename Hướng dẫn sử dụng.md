@@ -1,6 +1,17 @@
-# Hướng dẫn sử dụng NestJS Lib
+# Hướng dẫn sử dụng NestJS Common Lib
 
-Package `@internal/nestjs-aop-log` cung cấp logging HTTP, logger ứng dụng và Spring Cloud Config Client cho NestJS 11 trên Node.js 22 trở lên. Có thể đăng ký từng module theo nhu cầu của ứng dụng. Logging HTTP hỗ trợ Express và Fastify.
+Package `@internal/nestjs-common-lib` cung cấp các module dùng chung cho dự án NestJS 11 trên Node.js 22 trở lên. Ví dụ HTTP dùng Fastify. Module logging cũng hỗ trợ Express.
+
+| Nhu cầu | Ví dụ áp dụng |
+| --- | --- |
+| Xem mỗi request trả status gì, mất bao lâu | [Ghi log HTTP tự động trên Fastify](#2-ghi-log-http-tự-động) |
+| Đọc access log cùng định dạng với service Java, kèm danh tính khi có | [Access log dạng text kiểu Spring](#access-log-dạng-text-kiểu-spring) |
+| Đối chiếu log trong controller hoặc service với request HTTP | [Log ứng dụng và request ID](#log-ứng-dụng-và-request-id) |
+| Ghi lỗi kèm exception và stack trace | [Ghi exception bằng AppLogger](#ghi-exception-bằng-applogger) |
+| Lọc theo mức log và che trường nhạy cảm trong JSON hoặc text | [Lọc và che dữ liệu bằng Pino](#lọc-và-che-dữ-liệu-bằng-pino) |
+| Chọn nơi nhận log đã định dạng | [Đích xuất tùy chỉnh](#đích-xuất-tùy-chỉnh) |
+| Dùng chung Config Server với các service Java | [Spring Cloud Config Client](#3-đọc-cấu-hình-từ-spring-cloud-config-server) |
+| Khởi tạo logging từ cấu hình tập trung | [Cấp cấu hình cho logging qua DI](#cấp-cấu-hình-cho-logging-qua-di) |
 
 ## 1. Cài đặt vào ứng dụng NestJS
 
@@ -15,118 +26,272 @@ npm pack --pack-destination /tmp
 Sau đó chạy trong repo ứng dụng. Dùng đúng tên file mà `npm pack` in ra nếu phiên bản đã thay đổi.
 
 ```sh
-npm install /tmp/internal-nestjs-aop-log-0.1.0.tgz
+npm install /tmp/internal-nestjs-common-lib-0.1.0.tgz
 ```
 
-Nếu tổ chức đã phát hành package lên Nexus, cấu hình npm dùng registry group của tổ chức rồi chạy `npm install @internal/nestjs-aop-log`. [Cấu hình Nexus](README.md#nexus)
+Nếu tổ chức đã phát hành package lên Nexus, cấu hình npm dùng registry group của tổ chức rồi chạy `npm install @internal/nestjs-common-lib`. [Cấu hình Nexus](README.md#nexus)
+
+Pino được cài cùng thư viện. Định dạng mặc định là text kiểu Spring. Đặt `format: 'json'` để xuất JSON từng dòng.
 
 ## 2. Ghi log HTTP tự động
 
-Đăng ký `AopLogModule` một lần trong `app.module.ts`. Chọn `format: 'text'` cho access log dạng văn bản hoặc `format: 'json'` cho JSON từng dòng. Mặc định là JSON.
+Nếu ứng dụng NestJS 11 chưa cài adapter Fastify, chạy lệnh sau trong repo ứng dụng.
+
+```sh
+npm install '@nestjs/platform-fastify@^11'
+```
+
+Ví dụ dưới đây tạo một endpoint để thử access log text mặc định. Trong ứng dụng đã có controller, chỉ cần thêm `LoggingModule.forRoot(...)` một lần vào `imports` của `AppModule`.
 
 ```ts
-import { Module } from '@nestjs/common';
-import { AopLogModule } from '@internal/nestjs-aop-log';
+import { Controller, Get, Module } from '@nestjs/common';
+import { LoggingModule } from '@internal/nestjs-common-lib';
+
+@Controller('finance')
+class FinanceController {
+  @Get('trend-industry')
+  trendIndustry() {
+    return { industry: 'banking' };
+  }
+}
 
 @Module({
-  imports: [AopLogModule.forRoot({
-    serviceName: 'fin-knowledge',
-    format: 'text',
-    excludePaths: ['/health', '/metrics'],
-    slowThresholdMs: 1000,
-  })],
+  imports: [
+    LoggingModule.forRoot({
+      serviceName: 'fin-knowledge',
+      excludePaths: ['/health', '/metrics'],
+    }),
+  ],
+  controllers: [FinanceController],
 })
 export class AppModule {}
 ```
 
-Trong `main.ts`, gọi `installAopLog(app)` trước `app.init()` hoặc `app.listen()`.
+Trong `main.ts`, khởi tạo ứng dụng với `FastifyAdapter` rồi gọi `installHttpLogging(app)` trước `app.init()` hoặc `app.listen()`.
 
 ```ts
 import { NestFactory } from '@nestjs/core';
-import { installAopLog } from '@internal/nestjs-aop-log';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { installHttpLogging } from '@internal/nestjs-common-lib';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-  installAopLog(app);
-  await app.listen(3000);
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule,
+    new FastifyAdapter(),
+  );
+  installHttpLogging(app);
+  await app.listen(3000, '127.0.0.1');
 }
 
 void bootstrap();
 ```
 
-Nếu app dùng Fastify, tạo app bằng `NestFactory.create(AppModule, new FastifyAdapter())` với `FastifyAdapter` từ `@nestjs/platform-fastify`. Có thể gọi `app.get(HttpLogLifecycle).install(app)` để cài cùng HTTP hook. Dùng `AopLogModule.forRootAsync({ imports, inject, useFactory })` khi tùy chọn logging lấy từ DI.
+Khởi động ứng dụng rồi gửi request.
 
-Thử bằng `curl -i http://localhost:3000/`. Header phản hồi `x-request-id` chứa ID dùng để đối chiếu với stdout. Endpoint trả 404 vẫn có access log.
-
-| Tùy chọn | Mặc định và tác dụng |
-| --- | --- |
-| `serviceName` | Bắt buộc. Tên ứng dụng xuất hiện trong log |
-| `format` | `json` ghi mỗi bản ghi một dòng JSON. `text` ghi access log dạng văn bản |
-| `logRequestStart`, `logRequestEnd` | JSON bật cả hai. Text mặc định chỉ bật log lúc kết thúc |
-| `excludePaths` | Bỏ log HTTP tự động cho đường dẫn khớp chính xác. Request vẫn có ID |
-| `slowThresholdMs` | 1.000 ms. Từ ngưỡng này trở lên, response thành công ghi mức `warn` |
-| `trustIncomingRequestId` | Mặc định lib tạo ID mới. Chỉ bật khi proxy tin cậy cấp `x-request-id` hợp lệ |
-| `loggerName`, `resolvePrincipal` | Tên logger và cách lấy danh tính, giải thích bên dưới |
-| `writer` | Hàm `write(record)` đồng bộ nhận bản ghi có cấu trúc. Khi cấu hình, writer nhận log thay cho stdout mặc định |
-
-JSON dùng các sự kiện `http.request.started` và `http.request.completed`. Bản ghi kết thúc chứa method, path, thời gian xử lý, kết quả, HTTP status nếu đã gửi headers và tên controller/handler khi có. Log HTTP tự động bỏ body, query string, headers, nội dung lỗi và stack trace. Giá trị thật trong path vẫn xuất hiện.
-
-```json
-{"method":"GET","path":"/finance/trend-industry","statusCode":200,"durationMs":125.4,"slow":false,"outcome":"success","controller":"FinanceController","handler":"trendIndustry","level":"info","event":"http.request.completed","timestamp":"2026-12-04T09:01:24.082Z","service":"fin-knowledge","requestId":"05221353-9fd2-4949-9a24-29e6b8055999"}
+```sh
+curl -i http://127.0.0.1:3000/finance/trend-industry
 ```
 
-Text dùng thứ tự `[status][user(id)][METHOD path][duration]`. Phần `[req:…]` chứa request ID. Tên logger mặc định là `HttpLogLifecycle`.
+Response trả HTTP 200 và header `x-request-id`. Stdout ghi một dòng access log lúc request kết thúc với cùng ID.
 
 ```text
 2026-12-04T09:01:24.082Z  INFO 1 --- [fin-knowledge] [req:05221353-9fd2-4949-9a24-29e6b8055999] HttpLogLifecycle                         : [200][anonymous(-1)][GET /finance/trend-industry][125ms]
 ```
 
-Lỗi 4xx, request chậm và client ngắt kết nối ghi `warn`. Lỗi 5xx đã hoàn tất ghi `error`. Text hiển thị `[ABORTED]` nếu client ngắt trước khi headers được gửi. Nếu đã gửi headers, dòng log giữ status thực và thêm `[aborted]`. Với SSE, log kết thúc xuất hiện khi stream đóng hoặc client ngắt.
+Request tới đường dẫn 404 vẫn có log. Trong ví dụ, `/health` và `/metrics` được loại khỏi access log theo so khớp chính xác nhưng response vẫn có `x-request-id`. Log HTTP chỉ ghi path, bỏ query string, body, headers, nội dung lỗi và stack trace. Giá trị thật trong path vẫn xuất hiện.
 
-### Danh tính và logger của ứng dụng
+### Access log dạng text kiểu Spring
 
-Thêm tùy chọn sau vào `AopLogModule.forRoot()` nếu auth guard hoặc middleware đã gán `request.user`. Chọn trường danh tính phù hợp với dữ liệu được phép ghi log.
+Dùng khi đội vận hành đọc log NestJS cùng các service Java. Thay lời gọi `LoggingModule.forRoot(...)` ở ví dụ đầu bằng cấu hình sau. Giữ lời gọi `installHttpLogging(app)` trong bootstrap.
 
 ```ts
-resolvePrincipal(request: unknown) {
-  const { user } = request as { user?: { name: string; id: string | number } };
-  return user && { name: user.name, id: user.id };
-}
+import { LoggingModule } from '@internal/nestjs-common-lib';
+
+export const logging = LoggingModule.forRoot({
+  serviceName: 'fin-knowledge',
+  format: 'text',
+  loggerName: 'FinanceAccessLog',
+  excludePaths: ['/health', '/metrics'],
+  resolvePrincipal(request) {
+    const { user } = request as { user?: { username: string; id: string | number } };
+    return user && { name: user.username, id: user.id };
+  },
+});
 ```
 
-Resolver đồng bộ chạy khi request kết thúc. Text hiển thị `anonymous(-1)` khi thiếu danh tính hợp lệ. Nếu có danh tính, JSON và writer tùy chỉnh nhận `principal: { name, id }` trong bản ghi kết thúc.
+Đưa `logging` vào `AppModule.imports`. Ví dụ `resolvePrincipal` áp dụng khi hook xác thực Fastify hoặc Nest guard đã gán `request.user` trên đối tượng request của Fastify. Resolver đồng bộ chạy khi request kết thúc. Chọn trường danh tính được phép ghi log. Với endpoint mẫu chạy chưa có xác thực, dòng log hiển thị `anonymous(-1)`.
 
-Inject `AopLogger` vào provider để gọi `info`, `warn`, `error` hoặc `debug` với message và fields. Các log này tự dùng cùng request ID trong ngữ cảnh HTTP. Dùng `TraceContextService.getRequestId()` khi cần lấy ID để đối chiếu hoặc truyền sang hệ thống khác.
+```text
+2026-12-04T09:01:24.082Z  INFO 1 --- [fin-knowledge] [req:05221353-9fd2-4949-9a24-29e6b8055999] FinanceAccessLog                         : [200][anonymous(-1)][GET /finance/trend-industry][125ms]
+```
+
+Text mặc định ghi một dòng khi request kết thúc, với thời lượng làm tròn đến mili giây. Khi có danh tính hợp lệ, ô danh tính hiển thị ví dụ `[customer-42(42)]`. Bản ghi JSON chứa danh tính trong trường `principal`.
+
+### Log ứng dụng và request ID
+
+Dùng `AppLogger` trong service khi cần ghi một bước nghiệp vụ. Thêm `FinanceService` vào `AppModule.providers` và thay controller của ví dụ đầu bằng `FinanceController` bên dưới.
 
 ```ts
-import { Injectable } from '@nestjs/common';
-import { AopLogger, TraceContextService } from '@internal/nestjs-aop-log';
+import { Controller, Get, Injectable } from '@nestjs/common';
+import { AppLogger, TraceContextService } from '@internal/nestjs-common-lib';
 
 @Injectable()
 export class FinanceService {
   constructor(
-    private readonly logger: AopLogger,
+    private readonly logger: AppLogger,
     private readonly context: TraceContextService,
   ) {}
 
   loadTrend() {
-    this.logger.info('Loading industry trend', { source: 'finance' });
-    return { requestId: this.context.getRequestId() };
+    this.logger.info('Loaded industry trend', { industry: 'banking' });
+    return { industry: 'banking', requestId: this.context.getRequestId() };
+  }
+}
+
+@Controller('finance')
+export class FinanceController {
+  constructor(private readonly finance: FinanceService) {}
+
+  @Get('trend-industry')
+  trendIndustry() {
+    return this.finance.loadTrend();
   }
 }
 ```
 
+`AppLogger.info/warn/error/debug` nhận message và fields. `[application.log]` là nhãn sự kiện cho bản ghi do ứng dụng gọi qua các phương thức này. Trong JSON, nhãn nằm ở `event: "application.log"`, nội dung nằm ở `msg` và các trường nghiệp vụ xuất hiện cùng cấp. Khi ghi trong request HTTP, access log và log ứng dụng dùng cùng `requestId`. `TraceContextService.getRequestId()` hữu ích khi cần chuyển ID sang một HTTP call khác. Ngoài ngữ cảnh request, hàm trả `undefined`. Worker hoặc job chỉ cần đăng ký `LoggingModule` và inject `AppLogger`.
+
+Khi cần đặt tên sự kiện riêng, gọi `logger.emit('error', 'finance.trend.failed', { message: 'Failed to load industry trend', err })`. Text hiển thị `[finance.trend.failed]` và JSON ghi `event: "finance.trend.failed"`.
+
+Nếu gateway tin cậy chủ động gắn `x-request-id`, đặt `trustIncomingRequestId: true` để giữ ID từ gateway. Thư viện chấp nhận 1–128 ký tự ASCII gồm chữ cái, chữ số hoặc `_.:-`. Với ID thiếu hoặc sai định dạng, thư viện tạo ID mới.
+
+### Ghi exception bằng AppLogger
+
+Khi bắt lỗi trong service, truyền thông báo nghiệp vụ làm đối số đầu tiên và đặt đối tượng `Error` vào khóa `err` của đối số thứ hai. Pino ghi loại lỗi, thông báo gốc và stack trace. Ví dụ dùng `AppLogger` đã inject như ở trên. [Pino serializers](https://github.com/pinojs/pino/blob/main/docs/api.md#serializers-object)
+
+```ts
+import type { AppLogger } from '@internal/nestjs-common-lib';
+
+export async function loadIndustryTrend(
+  logger: AppLogger,
+  industryId: string,
+  loadTrend: (id: string) => Promise<unknown>,
+) {
+  try {
+    return await loadTrend(industryId);
+  } catch (err) {
+    logger.error('Failed to load industry trend', { err, industryId });
+    throw err;
+  }
+}
+```
+
+Nếu lỗi gốc là `Error('Database timeout')`, text in stack trace thành các dòng thụt lề bên dưới bản ghi `ERROR`. Ví dụ sau dùng stack rút gọn. Với `format: 'json'`, stack nằm ở `err.stack` trong một dòng JSON.
+
+```text
+2026-12-08T09:01:24.082Z ERROR 1 --- [fin-knowledge] [req:req-42] HttpLogLifecycle                         : [application.log] Failed to load industry trend {"err":{"type":"Error","message":"Database timeout"},"industryId":"banking"}
+    Error: Database timeout
+        at loadTrend (trend.service.ts:42:11)
+```
+
+`throw err` chuyển lỗi tiếp cho luồng xử lý hiện tại. Nếu request kết thúc với HTTP 5xx, access log ghi thêm status và thời lượng với cùng request ID. Chi tiết exception nằm trong dòng do `AppLogger.error()` ghi.
+
+### Lọc và che dữ liệu bằng Pino
+
+Pino xử lý access log và log ứng dụng theo cùng cấu hình. Đặt `level: 'warn'` để chỉ ghi từ mức cảnh báo trở lên. Đặt `redact` để che giá trị trong các trường, áp dụng cho cả JSON và dòng text kiểu Spring.
+
+```ts
+import { LoggingModule } from '@internal/nestjs-common-lib';
+
+export const logging = LoggingModule.forRoot({
+  serviceName: 'fin-knowledge',
+  format: 'json',
+  level: 'info',
+  logRequestStart: false,
+  excludePaths: ['/health', '/metrics'],
+  redact: ['customer.token', 'principal.name'],
+});
+```
+
+Thêm `logging` vào `AppModule.imports` và giữ `installHttpLogging(app)` trong bootstrap. Với `forRootAsync()`, trả các tùy chọn trên từ factory. Nếu Fastify đã bật access log riêng, đặt `disableRequestLogging: true` trong `new FastifyAdapter(...)` để dùng access log của thư viện. [Fastify server options](https://fastify.dev/docs/v5.7.x/Reference/Server/#disablerequestlogging)
+
+Gọi endpoint mẫu sau khi thêm log nghiệp vụ. Nếu lời gọi `AppLogger.info()` có thêm `customer: { token: 'demo' }`, Pino ghi `"[Redacted]"` ở trường đó. Hai dòng dưới đây dùng chung `requestId`.
+
+```jsonl
+{"level":30,"industry":"banking","customer":{"token":"[Redacted]"},"event":"application.log","timestamp":"2026-12-08T09:01:24.080Z","service":"fin-knowledge","requestId":"req-42","msg":"Loaded industry trend"}
+{"level":30,"method":"GET","path":"/finance/trend-industry","statusCode":200,"durationMs":2.4,"slow":false,"outcome":"success","controller":"FinanceController","handler":"trendIndustry","event":"http.request.completed","timestamp":"2026-12-08T09:01:24.082Z","service":"fin-knowledge","requestId":"req-42"}
+```
+
+Đổi sang `format: 'text'` nếu cần dòng kiểu Spring. Pino che dữ liệu trước khi formatter dựng dòng text. Với `principal.name` được che bằng giá trị mặc định, ô danh tính có thể hiện `[\u{5b}Redacted\u{5d}(42)]` do formatter thoát dấu ngoặc nằm trong giá trị. Nếu chọn `remove: true` để xóa tên hoặc ID, ô danh tính hiển thị `anonymous(-1)`. Chọn các đường dẫn cần che dựa trên cấu trúc bản ghi của service. [Pino redaction](https://github.com/pinojs/pino/blob/main/docs/redaction.md)
+
+Trong JSON, `level` là số (`20` debug, `30` info, `40` warn, `50` error), `msg` chứa nội dung log ứng dụng và `timestamp` giữ dạng ISO. [Pino API](https://github.com/pinojs/pino/blob/main/docs/api.md)
+
+### Đích xuất tùy chỉnh
+
+Mặc định, thư viện ghi log vào `stdout`. Đặt `destination` khi ứng dụng cần gửi các bản ghi đã định dạng và đã qua redaction sang đích khác. Ví dụ dưới đây dùng `stderr` để tách log kiểu Spring khỏi dữ liệu ứng dụng ghi ra `stdout`. Mức log vẫn do tùy chọn `level` quyết định.
+
+```ts
+import { LoggingModule } from '@internal/nestjs-common-lib';
+
+export const logging = LoggingModule.forRoot({
+  serviceName: 'fin-knowledge',
+  format: 'text',
+  destination: process.stderr,
+});
+```
+
+Thư viện gọi `destination.write(line)` một lần cho mỗi bản ghi và cô lập lỗi đồng bộ khỏi request. Bản ghi text có stack trace gồm nhiều dòng trong cùng chuỗi. Ứng dụng quản lý việc đóng hoặc flush đích mà nó cung cấp.
+
+### Tùy chọn logging
+
+| Tùy chọn | Mặc định và tác dụng |
+| --- | --- |
+| `serviceName` | Bắt buộc. Tên ứng dụng xuất hiện trong log |
+| `format` | `text` mặc định ghi theo kiểu Spring. Chọn `json` để ghi JSON từng dòng |
+| `logRequestStart`, `logRequestEnd` | JSON bật cả hai. Text mặc định chỉ bật log lúc kết thúc |
+| `excludePaths` | Danh sách rỗng. Khớp chính xác path sau khi bỏ query |
+| `slowThresholdMs` | 1.000 ms. Đặt ví dụ `500` để request thành công từ 500 ms được ghi ở mức `warn` |
+| `trustIncomingRequestId` | `false`. Bật khi proxy tin cậy cấp ID cho request |
+| `loggerName` | `HttpLogLifecycle`. Nhãn nguồn trên dòng text |
+| `resolvePrincipal` | Resolver đồng bộ tùy chọn cho danh tính lúc request kết thúc |
+| `level` | `debug`. Chọn `info`, `warn`, `error` hoặc `silent` theo nhu cầu |
+| `redact` | Đường dẫn hoặc tùy chọn redaction của Pino |
+| `destination` | Mặc định ghi stdout. Đích tùy chỉnh nhận chuỗi JSON hoặc text đã định dạng |
+
+HTTP 4xx, request chậm và client ngắt kết nối ghi `warn`. HTTP 5xx đã hoàn tất ghi `error`. Text hiển thị `[ABORTED]` nếu client ngắt trước khi gửi headers. Nếu đã gửi headers, dòng log giữ status thực và thêm `[aborted]`. Với SSE, log kết thúc xuất hiện khi stream đóng hoặc client ngắt.
+
 ## 3. Đọc cấu hình từ Spring Cloud Config Server
 
-Dùng cùng Config Server với service Java. Nạp các biến env trước khi Nest khởi tạo. Nếu ứng dụng dùng file `.env`, có thể chạy `node --env-file=.env dist/main.js` sau khi build app.
+Dùng khi service NestJS cần đọc cùng bộ cấu hình với các service Java. Ví dụ Config Server trỏ tới một repository có file `fin-knowledge-prod.yml` với nội dung sau.
+
+```yaml
+database:
+  host: db.prod.example.test
+  port: 5432
+observability:
+  service-name: fin-knowledge
+```
+
+Trong ứng dụng NestJS, đặt các biến dưới đây. Thay URL và profile bằng giá trị trong môi trường của bạn. Nếu dùng file `.env`, chạy `node --env-file=.env dist/main.js` sau khi build app để nạp env trước khi Nest khởi tạo.
 
 ```dotenv
-SPRING_APPLICATION_NAME=fin-knowledge
+SPRING_APPLICATION_NAME=fin-knowledge-api
+SPRING_CLOUD_CONFIG_NAME=fin-knowledge
 SPRING_PROFILES_ACTIVE=prod,postgres
 SPRING_CONFIG_IMPORT=configserver:https://config.example.test/config
 SPRING_CLOUD_CONFIG_LABEL=main
 ```
+
+### Chọn tên cấu hình trên Config Server
+
+`SPRING_CLOUD_CONFIG_NAME` tương đương `spring.cloud.config.name` và chọn phần `{application}` trong URL `/{application}/{profile}/{label}`. Cấu hình trên gọi `/config/fin-knowledge/default/main` trước, rồi gọi `/config/fin-knowledge/prod,postgres/main`. [Tài liệu Spring Cloud Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html#_locating_remote_configuration_resources)
+
+Thứ tự ưu tiên là option `name` trong `SpringCloudConfigModule.forRoot({ name: 'fin-knowledge' })`, rồi `SPRING_CLOUD_CONFIG_NAME`, cuối cùng là `SPRING_APPLICATION_NAME`. Đặt ít nhất một trong ba khi bật tải remote.
+
+Để tải cấu hình riêng và một bộ cấu hình dùng chung, đặt `SPRING_CLOUD_CONFIG_NAME=fin-knowledge,shared-db`. Nest gửi cả hai tên trong cùng một request cho mỗi pha profile, ví dụ `/config/fin-knowledge,shared-db/prod,postgres/main`. Nếu cả hai bộ cấu hình cùng định nghĩa một key trong một pha, Config Server ưu tiên tên đứng sau. Trong ví dụ này, `shared-db` đứng sau `fin-knowledge`. [Chia sẻ cấu hình giữa các ứng dụng](https://docs.spring.io/spring-cloud-config/reference/client.html#_sharing_configuration_across_applications)
+
+### Bật tải cấu hình và đăng ký module
 
 | Cấu hình import | Hành vi |
 | --- | --- |
@@ -135,20 +300,24 @@ SPRING_CLOUD_CONFIG_LABEL=main
 | `optional:configserver:https://…` | Có thể dùng `defaults` và `overrides` khi remote không khả dụng hoặc thiếu label. Lỗi xác thực, chứng thư TLS, response sai cấu trúc và thiếu key bắt buộc vẫn dừng startup |
 | `configserver:` | Lấy URI từ option `uris` hoặc `SPRING_CLOUD_CONFIG_URI`. Mặc định là `http://localhost:8888` |
 
-Đăng ký module và inject service vào các provider cần cấu hình.
+Đăng ký module trong `AppModule` và inject `SpringCloudConfigService` vào provider cần đọc cấu hình. Nếu đã có HTTP logging, bổ sung module cấu hình vào cùng danh sách `imports`. Với feature module riêng, khai báo `const remote = SpringCloudConfigModule.forRoot(...)` ở một file dùng chung rồi import cùng instance `remote` ở các nơi cần service.
 
 ```ts
 import { Injectable, Module } from '@nestjs/common';
 import {
   SpringCloudConfigModule, SpringCloudConfigService,
-} from '@internal/nestjs-aop-log';
+} from '@internal/nestjs-common-lib';
 
 @Injectable()
 export class DatabaseSettings {
   constructor(private readonly config: SpringCloudConfigService) {}
 
   get host() {
-    return this.config.require('database.host');
+    const host = this.config.require('database.host');
+    if (typeof host !== 'string' || !host.trim()) {
+      throw new Error('database.host phải là chuỗi có giá trị');
+    }
+    return host;
   }
 }
 
@@ -161,37 +330,119 @@ export class DatabaseSettings {
 export class AppModule {}
 ```
 
-`get(key)` trả giá trị hoặc `undefined`. `require(key)` báo lỗi nếu thiếu. `metadata()` trả trạng thái `remote`, `local-only` hoặc `disabled` cùng thông tin profile, label và phiên bản khi có. Key phân biệt đúng tên, ví dụ `database.host` và `DATABASE_HOST` là hai key riêng. Dữ liệu remote giữ kiểu JSON. Env trả chuỗi.
+`DatabaseSettings.host` đọc `db.prod.example.test` với cấu hình mẫu. Để kiểm tra ứng dụng đã lấy cấu hình từ đâu, gọi `metadata()` trong provider. Kết quả khi tải remote có `status: 'remote'`, `name: 'fin-knowledge'`, `profiles: ['prod', 'postgres']` và `label: 'main'`. Khi dùng fallback có `status: 'local-only'`. Khi tắt tải có `status: 'disabled'`.
 
-Client tải profile `default` trước rồi tải profile hoạt động nếu cần. Thứ tự ưu tiên từ cao xuống thấp là `overrides` local, cấu hình remote theo profile hoạt động, remote mặc định, rồi `defaults` local. Placeholder dạng `${database.port:5432}` được xử lý khi đọc. Snapshot remote được tải lại khi khởi động lại process.
+`get(key)` trả giá trị hoặc `undefined`. `require(key)` báo lỗi nếu thiếu. Dữ liệu remote giữ kiểu JSON, ví dụ `config.get('database.port')` trả số `5432`. Key phân biệt đúng tên, ví dụ `database.host` và `DATABASE_HOST` là hai key riêng. Env trả chuỗi.
 
-### Xác thực, retry và tích hợp với DI
+Client tải profile `default` trước rồi tải profile hoạt động nếu cần. Thứ tự ưu tiên từ cao xuống thấp là `overrides` local, cấu hình remote theo profile hoạt động, remote mặc định, rồi `defaults` local. Placeholder dạng `${database.port:5432}` được xử lý khi đọc. Khởi động lại process để tải snapshot mới.
 
-- Basic Auth dùng `SPRING_CLOUD_CONFIG_USERNAME` và `SPRING_CLOUD_CONFIG_PASSWORD`. Bearer token dùng option `headers.Authorization`. `SPRING_CLOUD_CONFIG_TOKEN` được gửi qua `X-Config-Token`. Nếu server dùng CA nội bộ, đặt `NODE_EXTRA_CA_CERTS` trỏ đến tệp PEM trước khi chạy Node.
-- `SPRING_CLOUD_CONFIG_NAME` và `SPRING_CLOUD_CONFIG_PROFILE` ghi đè tên app và danh sách profile mặc định. Dùng danh sách URI để thử các replica và `SPRING_CLOUD_CONFIG_LABEL` dạng CSV để có label dự phòng. Đặt `retry: true` để thử lại có backoff. Mặc định timeout từng request là 5 giây và ngân sách toàn bộ lần tải là 30 giây.
-- Dùng `SpringCloudConfigModule.forRootAsync({ imports, inject, useFactory })` khi tùy chọn kết nối lấy từ DI local. Tái sử dụng cùng instance dynamic module trong root và feature module để các provider dùng chung snapshot.
-- Với ứng dụng CLI, worker hoặc cấu hình cần trước khi tạo Nest app, gọi `await loadSpringCloudConfig(options)`. Có thể truyền snapshot vào `SpringCloudConfigModule.forSnapshot(snapshot)` để các provider Nest dùng kết quả đã tải.
+### Chạy local bằng env hoặc cấu hình dự phòng
 
-Ví dụ dùng config cho logger lúc khởi tạo. Gọi `installAopLog(app)` ở bootstrap như mục 2.
+Khi phát triển local bằng `.env` hoặc `@nestjs/config`, bỏ `SPRING_CONFIG_IMPORT` và đặt giá trị local.
+
+```dotenv
+DATABASE_HOST=127.0.0.1
+```
+
+Ứng dụng tiếp tục đọc `DATABASE_HOST` qua cơ chế hiện có. Nếu inject `SpringCloudConfigService` cho cả hai môi trường, có thể dùng cùng một biểu thức để lấy tên key phù hợp.
+
+```ts
+import { SpringCloudConfigService } from '@internal/nestjs-common-lib';
+
+export function resolveDatabaseHost(config: SpringCloudConfigService): string {
+  const host = config.get('database.host') ?? process.env.DATABASE_HOST;
+  if (typeof host !== 'string' || !host.trim()) {
+    throw new Error('Cần cấu hình database.host hoặc DATABASE_HOST');
+  }
+  return host;
+}
+```
+
+Khi vẫn muốn kết nối Config Server ở local nhưng cho phép dùng giá trị dự phòng nếu server không khả dụng, đặt `SPRING_CONFIG_IMPORT=optional:configserver:http://127.0.0.1:8888`. Giữ cấu hình tên ứng dụng và thay lời gọi `forRoot(...)` bằng ví dụ dưới đây.
+
+```ts
+import { SpringCloudConfigModule } from '@internal/nestjs-common-lib';
+
+export const remote = SpringCloudConfigModule.forRoot({
+  defaults: { 'database.host': '127.0.0.1' },
+  requiredKeys: ['database.host'],
+  retry: { maxAttempts: 2, initialDelayMs: 250 },
+});
+```
+
+Nếu server truy cập được, `database.host` từ remote được ưu tiên. Khi dùng địa chỉ dự phòng, `metadata().status` là `local-only`. Dùng `overrides` thay cho `defaults` khi cần ép một giá trị local ưu tiên hơn remote.
+
+### Kết nối Config Server có xác thực hoặc nhiều replica
+
+| Tình huống | Cấu hình trong ứng dụng |
+| --- | --- |
+| Basic Auth | Cấp `SPRING_CLOUD_CONFIG_USERNAME` và `SPRING_CLOUD_CONFIG_PASSWORD` qua secret của môi trường |
+| Bearer token | Truyền `headers: { Authorization: 'Bearer ' + token }` trong options, với `token` lấy từ secret local |
+| Config Server yêu cầu `X-Config-Token` | Cấp `SPRING_CLOUD_CONFIG_TOKEN` |
+| HTTPS dùng CA nội bộ | Đặt `NODE_EXTRA_CA_CERTS` trỏ tới tệp PEM trước khi chạy Node |
+| Hai replica | Đặt `SPRING_CONFIG_IMPORT=configserver:` và `SPRING_CLOUD_CONFIG_URI=https://config-a.example.test,https://config-b.example.test` |
+| Label dự phòng | Đặt ví dụ `SPRING_CLOUD_CONFIG_LABEL=release/2026,main`. Khi server trả 404 cho label đầu, client thử label tiếp theo |
+| Ghi đè danh sách profile | Đặt `SPRING_CLOUD_CONFIG_PROFILE=prod,postgres` để ưu tiên hơn `SPRING_PROFILES_ACTIVE` |
+| Thử lại khi gặp lỗi tạm thời | Đặt `retry: true` hoặc truyền object như ví dụ trên. Mặc định timeout mỗi request là 5 giây, với ngân sách 30 giây cho cả lần tải |
+
+Khi tùy chọn kết nối lấy từ một provider local, dùng `SpringCloudConfigModule.forRootAsync({ imports, inject, useFactory })` để chọn URI, secret hoặc thiết lập retry. Nạp biến `SPRING_CONFIG_IMPORT` trước khi tạo ứng dụng để module gọi factory.
+
+### Cấp cấu hình cho logging qua DI
+
+Dùng khi các service lấy tên hiển thị trong log từ cùng Config Server. Thay khai báo `LoggingModule.forRoot(...)` bằng `logging` dưới đây, thêm `remote` vào `AppModule.imports` và gọi `installHttpLogging(app)` ở bootstrap như mục 2.
 
 ```ts
 import { Module } from '@nestjs/common';
 import {
-  AopLogModule, SpringCloudConfigModule, SpringCloudConfigService,
-} from '@internal/nestjs-aop-log';
+  LoggingModule, SpringCloudConfigModule, SpringCloudConfigService,
+} from '@internal/nestjs-common-lib';
 
 const remote = SpringCloudConfigModule.forRoot();
-const logging = AopLogModule.forRootAsync({
+const logging = LoggingModule.forRootAsync({
   imports: [remote],
   inject: [SpringCloudConfigService],
-  useFactory: (config: SpringCloudConfigService) => ({
-    serviceName: String(config.get('observability.service-name') ?? process.env.SERVICE_NAME ?? 'fin-knowledge'),
-    format: 'text',
-  }),
+  useFactory: (config: SpringCloudConfigService) => {
+    const name = config.get('observability.service-name');
+    return {
+      serviceName: typeof name === 'string' && name.trim()
+        ? name
+        : process.env.SERVICE_NAME || 'fin-knowledge',
+      format: 'text',
+    };
+  },
 });
 
 @Module({ imports: [remote, logging] })
 export class AppModule {}
 ```
 
-Dùng cùng cách inject cho factory của database hoặc module nghiệp vụ. Kiểm tra kiểu dữ liệu trước khi truyền cấu hình vào driver. [Cấu hình Spring Cloud Config Client](README.md#spring-cloud-config-client)
+Khi gửi request thử ở mục 2, tên lấy từ `observability.service-name` xuất hiện trong phần `[service]` của dòng text. Dùng cùng cách inject cho factory của database hoặc module nghiệp vụ.
+
+### Đọc cấu hình trước khi tạo ứng dụng
+
+Dùng loader độc lập khi viết CLI, worker hoặc cần cấu hình trước `NestFactory.create()`. Ví dụ nạp snapshot trong bootstrap và cung cấp lại cho các provider Nest bằng `forSnapshot()`.
+
+```ts
+import { Module } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { loadSpringCloudConfig, SpringCloudConfigModule } from '@internal/nestjs-common-lib';
+
+async function main() {
+  const snapshot = await loadSpringCloudConfig();
+  console.log(snapshot.metadata().status);
+
+  @Module({ imports: [SpringCloudConfigModule.forSnapshot(snapshot)] })
+  class WorkerModule {}
+
+  const app = await NestFactory.createApplicationContext(WorkerModule);
+  try {
+    // Thực thi job bằng provider của WorkerModule.
+  } finally {
+    await app.close();
+  }
+}
+
+void main();
+```
+
+Với CLI chỉ cần đọc cấu hình, dùng trực tiếp `snapshot.get(key)` và `snapshot.require(key)`. Các provider dùng `forSnapshot(snapshot)` đọc cùng snapshot đã tải.

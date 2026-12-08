@@ -1,16 +1,22 @@
 require('reflect-metadata');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { TraceContextService, AopLogger } = require('../dist');
+const { TraceContextService, AppLogger } = require('../dist');
 test('isolates async contexts and protects reserved log fields', async () => {
   const context = new TraceContextService(), records=[];
-  const logger = new AopLogger({serviceName:'test',writer:{write:r=>records.push(r)}},context);
+  const logger = new AppLogger({serviceName:'test',format:'json',destination:{write:line=>records.push(JSON.parse(line))}},context);
   await Promise.all(['a','b'].map(requestId=>context.run({requestId},async()=>{ await new Promise(r=>setImmediate(r)); logger.info('test',{requestId:'override',service:'override'}); })));
   assert.deepEqual(records.map(r=>r.requestId).sort(),['a','b']); assert.ok(records.every(r=>r.service==='test')); assert.equal(context.get(),undefined);
 });
-test('writer failure is isolated',()=>{const logger=new AopLogger({serviceName:'test',writer:{write(){throw Error('broken')}}},new TraceContextService());assert.doesNotThrow(()=>logger.info('test'));});
+for (const format of ['json', 'text']) test(`${format} destination failure is isolated`, () => {
+  const logger = new AppLogger({
+    serviceName: 'test', format,
+    destination: { write() { throw new Error('broken'); } },
+  }, new TraceContextService());
+  assert.doesNotThrow(() => logger.info('test'));
+});
 
-test('stdout formats access and application logs and retains the default JSON output', t => {
+test('stdout defaults to Spring-style text and supports explicit JSON', t => {
   const lines = [];
   const write = process.stdout.write.bind(process.stdout);
   t.mock.method(process.stdout, 'write', (chunk, ...args) => {
@@ -22,7 +28,7 @@ test('stdout formats access and application logs and retains the default JSON ou
   });
 
   const context = new TraceContextService();
-  const logger = new AopLogger({ serviceName: 'fin-knowledge', format: 'text' }, context);
+  const logger = new AppLogger({ serviceName: 'fin-knowledge' }, context);
   logger.emit('info', 'http.request.completed', {
     method: 'GET', path: '/fin-knowledge/finance/trend-industry', statusCode: 200, durationMs: 124.7,
     principal: { name: 'customer@example.test', id: 'user-42' },
@@ -41,15 +47,59 @@ test('stdout formats access and application logs and retains the default JSON ou
     `${prefix(' INFO', '-')}[application.log] first line\\u{a}second line {"orderId":42}\n`,
   ]);
 
-  new AopLogger({ serviceName: 'json-fixture' }, context).info('still JSON');
-  assert.equal(JSON.parse(lines.at(-1)).message, 'still JSON');
+  new AppLogger({ serviceName: 'json-fixture', format: 'json' }, context).info('still JSON');
+  assert.equal(JSON.parse(lines.at(-1)).msg, 'still JSON');
+  assert.equal(JSON.parse(lines.at(-1)).level, 30);
 
   const records = [];
-  const custom = new AopLogger({ serviceName: 'fin-knowledge', format: 'text', writer: {
-    write(record) { records.push(record); },
+  const custom = new AppLogger({ serviceName: 'fin-knowledge', format: 'text', destination: {
+    write(line) { records.push(line); },
   } }, context);
   custom.info('structured', { orderId: 42 });
-  assert.equal(records[0].event, 'application.log');
-  assert.equal(records[0].orderId, 42);
+  assert.match(records[0], /\[application.log\] structured \{"orderId":42\}\n$/);
   assert.equal(lines.length, 5);
+});
+
+test('AppLogger.error keeps stack frames on separate text lines in one write', () => {
+  const lines = [];
+  const context = new TraceContextService();
+  const logger = new AppLogger({
+    serviceName: 'fin-knowledge',
+    destination: { write(line) { lines.push(line); } },
+  }, context);
+  const err = new Error('Database timeout');
+  err.stack = 'Error: Database timeout\r\n    at loadTrend (trend.service.ts:42:11)\n    at controller\u001b';
+  context.run({ requestId: 'req-42' }, () => {
+    logger.error('Failed to load industry trend', { err, industryId: 'banking' });
+  });
+
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /Z ERROR \d+ --- \[fin-knowledge\] \[req:req-42\]/);
+  assert.ok(lines[0].endsWith(
+    '[application.log] Failed to load industry trend ' +
+    '{"err":{"type":"Error","message":"Database timeout"},"industryId":"banking"}\n' +
+    '    Error: Database timeout\n' +
+    '        at loadTrend (trend.service.ts:42:11)\n' +
+    '        at controller\\u{1b}\n',
+  ));
+
+  logger.emit('error', 'finance.trend.failed', { message: 'Failed to load industry trend', err });
+  assert.match(lines.at(-1), /\[finance\.trend\.failed\].+\n    Error: Database timeout\n/);
+
+  const redacted = new AppLogger({
+    serviceName: 'fin-knowledge',
+    redact: { paths: ['err.stack'], remove: true },
+    destination: { write(line) { lines.push(line); } },
+  }, context);
+  redacted.error('Failed to load industry trend', { err });
+  assert.equal(lines.at(-1).split('\n').length, 2);
+  assert.doesNotMatch(lines.at(-1), /at loadTrend/);
+
+  const json = new AppLogger({
+    serviceName: 'fin-knowledge', format: 'json',
+    destination: { write(line) { lines.push(line); } },
+  }, context);
+  json.error('Failed to load industry trend', { err });
+  assert.equal(lines.at(-1).split('\n').length, 2);
+  assert.equal(JSON.parse(lines.at(-1)).err.stack, err.stack);
 });

@@ -81,10 +81,12 @@ export function normalizeOptions(options: SpringCloudConfigOptions, env = proces
       throw new SpringCloudConfigError('options');
     }
     const enabled = options.enabled ?? (enabledEnv !== 'false');
-    const name = (options.name ?? env.SPRING_CLOUD_CONFIG_NAME ?? env.SPRING_APPLICATION_NAME)?.trim();
+    const names = (options.name ?? env.SPRING_CLOUD_CONFIG_NAME ?? env.SPRING_APPLICATION_NAME)
+      ?.split(',').map(name => name.trim()) ?? [];
+    const name = names.length ? names.join(',') : undefined;
     const profiles = parseList(options.profiles ?? env.SPRING_CLOUD_CONFIG_PROFILE ?? env.SPRING_PROFILES_ACTIVE);
     const labels = parseList(options.labels ?? env.SPRING_CLOUD_CONFIG_LABEL);
-    if ((enabled && !name) || (name && (!validSegment(name) || name.includes('/')))
+    if ((enabled && !name) || (name && names.some(part => !validSegment(part) || part.includes('/')))
       || profiles.some(profile => !validSegment(profile) || profile.includes('/'))
       || labels.some(label => !validSegment(label))) {
       throw new SpringCloudConfigError('options');
