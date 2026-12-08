@@ -5,11 +5,13 @@ Package `@internal/nestjs-common-lib` cung cấp các module dùng chung cho d�
 | Nhu cầu | Ví dụ áp dụng |
 | --- | --- |
 | Xem mỗi request trả status gì, mất bao lâu | [Ghi log HTTP tự động trên Fastify](#2-ghi-log-http-tự-động) |
-| Đọc access log cùng định dạng với service Java, kèm danh tính khi có | [Access log dạng text kiểu Spring](#access-log-dạng-text-kiểu-spring) |
+| Đọc access log dạng text, kèm danh tính khi có | [Access log dạng text](#access-log-dạng-text) |
+| Gửi log JSON từng dòng cho hệ thống thu thập log | [Ghi log định dạng JSON](#ghi-log-định-dạng-json) |
 | Đối chiếu log trong controller hoặc service với request HTTP | [Log ứng dụng và request ID](#log-ứng-dụng-và-request-id) |
 | Ghi lỗi kèm exception và stack trace | [Ghi exception bằng AppLogger](#ghi-exception-bằng-applogger) |
 | Lọc theo mức log và che trường nhạy cảm trong JSON hoặc text | [Lọc và che dữ liệu bằng Pino](#lọc-và-che-dữ-liệu-bằng-pino) |
 | Chọn nơi nhận log đã định dạng | [Đích xuất tùy chỉnh](#đích-xuất-tùy-chỉnh) |
+| Định dạng lại access log cho một service | [Dựng access log riêng từ JSON](#dựng-access-log-riêng-từ-json) |
 | Dùng chung Config Server với các service Java | [Spring Cloud Config Client](#3-đọc-cấu-hình-từ-spring-cloud-config-server) |
 | Khởi tạo logging từ cấu hình tập trung | [Cấp cấu hình cho logging qua DI](#cấp-cấu-hình-cho-logging-qua-di) |
 
@@ -31,7 +33,7 @@ npm install /tmp/internal-nestjs-common-lib-0.1.0.tgz
 
 Nếu tổ chức đã phát hành package lên Nexus, cấu hình npm dùng registry group của tổ chức rồi chạy `npm install @internal/nestjs-common-lib`. [Cấu hình Nexus](README.md#nexus)
 
-Pino được cài cùng thư viện. Định dạng mặc định là text kiểu Spring. Đặt `format: 'json'` để xuất JSON từng dòng.
+Pino được cài cùng thư viện. Định dạng mặc định là text. Đặt `format: 'json'` để xuất JSON từng dòng.
 
 ## 2. Ghi log HTTP tự động
 
@@ -101,9 +103,9 @@ Response trả HTTP 200 và header `x-request-id`. Stdout ghi một dòng access
 
 Request tới đường dẫn 404 vẫn có log. Trong ví dụ, `/health` và `/metrics` được loại khỏi access log theo so khớp chính xác nhưng response vẫn có `x-request-id`. Log HTTP chỉ ghi path, bỏ query string, body, headers, nội dung lỗi và stack trace. Giá trị thật trong path vẫn xuất hiện.
 
-### Access log dạng text kiểu Spring
+### Access log dạng text
 
-Dùng khi đội vận hành đọc log NestJS cùng các service Java. Thay lời gọi `LoggingModule.forRoot(...)` ở ví dụ đầu bằng cấu hình sau. Giữ lời gọi `installHttpLogging(app)` trong bootstrap.
+Để đặt nhãn nguồn log và ghi danh tính người gọi, thay lời gọi `LoggingModule.forRoot(...)` ở ví dụ đầu bằng cấu hình sau. Giữ lời gọi `installHttpLogging(app)` trong bootstrap.
 
 ```ts
 import { LoggingModule } from '@internal/nestjs-common-lib';
@@ -197,9 +199,31 @@ Nếu lỗi gốc là `Error('Database timeout')`, text in stack trace thành c�
 
 `throw err` chuyển lỗi tiếp cho luồng xử lý hiện tại. Nếu request kết thúc với HTTP 5xx, access log ghi thêm status và thời lượng với cùng request ID. Chi tiết exception nằm trong dòng do `AppLogger.error()` ghi.
 
+### Ghi log định dạng JSON
+
+Dùng `format: 'json'` khi hệ thống thu thập log cần đọc các trường như `statusCode`, `durationMs` và `requestId`. Thay cấu hình `LoggingModule.forRoot()` trong ví dụ Fastify ở trên bằng cấu hình này.
+
+```ts
+import { LoggingModule } from '@internal/nestjs-common-lib';
+
+export const logging = LoggingModule.forRoot({
+  serviceName: 'fin-knowledge',
+  format: 'json',
+});
+```
+
+Thêm `logging` vào `AppModule.imports` và gọi `installHttpLogging(app)` trước `app.listen()`. Khi gọi `GET /finance/trend-industry`, stdout mặc định ghi hai dòng JSON với cùng `requestId`. ID này khớp header phản hồi `x-request-id`.
+
+```jsonl
+{"level":30,"method":"GET","path":"/finance/trend-industry","event":"http.request.started","timestamp":"2026-12-08T09:01:24.080Z","service":"fin-knowledge","requestId":"req-42"}
+{"level":30,"method":"GET","path":"/finance/trend-industry","statusCode":200,"durationMs":2.4,"slow":false,"outcome":"success","controller":"FinanceController","handler":"trendIndustry","event":"http.request.completed","timestamp":"2026-12-08T09:01:24.082Z","service":"fin-knowledge","requestId":"req-42"}
+```
+
+Đặt thêm `logRequestStart: false` nếu chỉ cần bản ghi kết thúc. Cả log HTTP lẫn log từ `AppLogger` đều xuất JSON khi chọn định dạng này.
+
 ### Lọc và che dữ liệu bằng Pino
 
-Pino xử lý access log và log ứng dụng theo cùng cấu hình. Đặt `level: 'warn'` để chỉ ghi từ mức cảnh báo trở lên. Đặt `redact` để che giá trị trong các trường, áp dụng cho cả JSON và dòng text kiểu Spring.
+Pino xử lý access log và log ứng dụng theo cùng cấu hình. Đặt `level: 'warn'` để chỉ ghi từ mức cảnh báo trở lên. Đặt `redact` để che giá trị trong các trường, áp dụng cho cả JSON và text.
 
 ```ts
 import { LoggingModule } from '@internal/nestjs-common-lib';
@@ -223,13 +247,13 @@ Gọi endpoint mẫu sau khi thêm log nghiệp vụ. Nếu lời gọi `AppLogg
 {"level":30,"method":"GET","path":"/finance/trend-industry","statusCode":200,"durationMs":2.4,"slow":false,"outcome":"success","controller":"FinanceController","handler":"trendIndustry","event":"http.request.completed","timestamp":"2026-12-08T09:01:24.082Z","service":"fin-knowledge","requestId":"req-42"}
 ```
 
-Đổi sang `format: 'text'` nếu cần dòng kiểu Spring. Pino che dữ liệu trước khi formatter dựng dòng text. Với `principal.name` được che bằng giá trị mặc định, ô danh tính có thể hiện `[\u{5b}Redacted\u{5d}(42)]` do formatter thoát dấu ngoặc nằm trong giá trị. Nếu chọn `remove: true` để xóa tên hoặc ID, ô danh tính hiển thị `anonymous(-1)`. Chọn các đường dẫn cần che dựa trên cấu trúc bản ghi của service. [Pino redaction](https://github.com/pinojs/pino/blob/main/docs/redaction.md)
+Với `format: 'text'`, Pino che dữ liệu trước khi formatter dựng dòng log. Với `principal.name` được che bằng giá trị mặc định, ô danh tính có thể hiện `[\u{5b}Redacted\u{5d}(42)]` do formatter thoát dấu ngoặc nằm trong giá trị. Nếu chọn `remove: true` để xóa tên hoặc ID, ô danh tính hiển thị `anonymous(-1)`. Chọn các đường dẫn cần che dựa trên cấu trúc bản ghi của service. [Pino redaction](https://github.com/pinojs/pino/blob/main/docs/redaction.md)
 
 Trong JSON, `level` là số (`20` debug, `30` info, `40` warn, `50` error), `msg` chứa nội dung log ứng dụng và `timestamp` giữ dạng ISO. [Pino API](https://github.com/pinojs/pino/blob/main/docs/api.md)
 
 ### Đích xuất tùy chỉnh
 
-Mặc định, thư viện ghi log vào `stdout`. Đặt `destination` khi ứng dụng cần gửi các bản ghi đã định dạng và đã qua redaction sang đích khác. Ví dụ dưới đây dùng `stderr` để tách log kiểu Spring khỏi dữ liệu ứng dụng ghi ra `stdout`. Mức log vẫn do tùy chọn `level` quyết định.
+Mặc định, thư viện ghi log vào `stdout`. Đặt `destination` khi ứng dụng cần gửi các bản ghi đã định dạng và đã qua redaction sang đích khác. Ví dụ dưới đây dùng `stderr` để tách log dạng text khỏi dữ liệu ứng dụng ghi ra `stdout`. Mức log vẫn do tùy chọn `level` quyết định.
 
 ```ts
 import { LoggingModule } from '@internal/nestjs-common-lib';
@@ -243,12 +267,81 @@ export const logging = LoggingModule.forRoot({
 
 Thư viện gọi `destination.write(line)` một lần cho mỗi bản ghi và cô lập lỗi đồng bộ khỏi request. Bản ghi text có stack trace gồm nhiều dòng trong cùng chuỗi. Ứng dụng quản lý việc đóng hoặc flush đích mà nó cung cấp.
 
+### Dựng access log riêng từ JSON
+
+Khi chỉ một service cần cấu trúc access log riêng, đặt `format: 'json'` để `destination.write(line)` nhận các trường đã qua xử lý của Pino. Ví dụ dưới đây chuyển sự kiện `http.request.completed` thành text phân cách bằng `|` và chuyển tiếp log ứng dụng dưới dạng JSON.
+
+```ts
+import { LoggingModule } from '@internal/nestjs-common-lib';
+
+type AccessLog = {
+  event: string;
+  timestamp: string;
+  level: number;
+  service: string;
+  requestId?: string;
+  method?: string;
+  path?: string;
+  statusCode?: number;
+  durationMs?: number;
+  outcome?: string;
+};
+
+const levelNames: Partial<Record<number, string>> = {
+  20: 'DEBUG',
+  30: 'INFO',
+  40: 'WARN',
+  50: 'ERROR',
+};
+
+export const logging = LoggingModule.forRoot({
+  serviceName: 'fin-knowledge',
+  format: 'json',
+  logRequestStart: false,
+  destination: {
+    write(line) {
+      const log = JSON.parse(line) as AccessLog;
+      if (log.event !== 'http.request.completed') {
+        process.stdout.write(line);
+        return;
+      }
+
+      const status = log.statusCode ?? (log.outcome === 'aborted' ? 'ABORTED' : '-');
+      const duration = log.durationMs === undefined ? '-' : `${Math.round(log.durationMs)}ms`;
+      const columns = [
+        log.timestamp,
+        levelNames[log.level] ?? log.level,
+        log.service,
+        `${log.method ?? '-'} ${log.path ?? '-'}`,
+        status,
+        duration,
+        `requestId=${log.requestId ?? '-'}`,
+      ];
+      const text = columns
+        .map(value => String(value).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}|]/gu, char =>
+          `\\u{${char.codePointAt(0)!.toString(16)}}`,
+        ))
+        .join(' | ');
+      process.stdout.write(`${text}\n`);
+    },
+  },
+});
+```
+
+Thêm `logging` vào `AppModule.imports` và giữ bootstrap Fastify như ví dụ đầu. Sau khi gọi endpoint mẫu, dòng access log có dạng sau.
+
+```text
+2026-12-08T09:01:24.082Z | INFO | fin-knowledge | GET /finance/trend-industry | 200 | 125ms | requestId=req-42
+```
+
+Đổi các phần tử trong `columns` để chọn trường và thứ tự hiển thị. Nếu cần hiển thị danh tính, cấu hình `resolvePrincipal` và lấy trường `principal` từ bản ghi JSON.
+
 ### Tùy chọn logging
 
 | Tùy chọn | Mặc định và tác dụng |
 | --- | --- |
 | `serviceName` | Bắt buộc. Tên ứng dụng xuất hiện trong log |
-| `format` | `text` mặc định ghi theo kiểu Spring. Chọn `json` để ghi JSON từng dòng |
+| `format` | `text` mặc định ghi dạng văn bản. Chọn `json` để ghi JSON từng dòng |
 | `logRequestStart`, `logRequestEnd` | JSON bật cả hai. Text mặc định chỉ bật log lúc kết thúc |
 | `excludePaths` | Danh sách rỗng. Khớp chính xác path sau khi bỏ query |
 | `slowThresholdMs` | 1.000 ms. Đặt ví dụ `500` để request thành công từ 500 ms được ghi ở mức `warn` |
