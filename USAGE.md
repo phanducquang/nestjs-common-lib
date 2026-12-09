@@ -14,6 +14,7 @@ Package `@internal/nestjs-common-lib` cung cấp các module dùng chung cho d�
 | Định dạng lại access log cho một service | [Dựng access log riêng từ JSON](#dựng-access-log-riêng-từ-json) |
 | Dùng chung Config Server với các service Java | [Spring Cloud Config Client](#3-đọc-cấu-hình-từ-spring-cloud-config-server) |
 | Khởi tạo logging từ cấu hình tập trung | [Cấp cấu hình cho logging qua DI](#cấp-cấu-hình-cho-logging-qua-di) |
+| Kiểm tra địa chỉ ví từ API hoặc dữ liệu import | [Nhận diện địa chỉ blockchain](#4-nhận-diện-địa-chỉ-blockchain) |
 
 ## 1. Cài đặt vào ứng dụng NestJS
 
@@ -31,7 +32,7 @@ Sau đó chạy trong repo ứng dụng. Dùng đúng tên file mà `npm pack` i
 npm install /tmp/internal-nestjs-common-lib-0.2.0.tgz
 ```
 
-Nếu tổ chức đã phát hành package lên Nexus, cấu hình npm dùng registry group của tổ chức rồi chạy `npm install @internal/nestjs-common-lib`. [Cấu hình Nexus](README.md#nexus)
+Nếu package đã có trên npm registry của tổ chức, cấu hình npm dùng registry đó rồi chạy `npm install @internal/nestjs-common-lib`.
 
 Pino được cài cùng thư viện. Định dạng mặc định là text. Đặt `format: 'json'` để xuất JSON từng dòng.
 
@@ -613,3 +614,77 @@ void main();
 ```
 
 Với CLI chỉ cần đọc cấu hình, dùng trực tiếp `snapshot.get(key)` và `snapshot.require(key)`. Các provider dùng `forSnapshot(snapshot)` đọc cùng snapshot đã tải.
+
+## 4. Nhận diện địa chỉ blockchain
+
+Thư viện kiểm tra định dạng và checksum theo từng loại địa chỉ ngay trong ứng dụng. Hàm chạy đồng bộ và dùng trực tiếp sau khi cài package. Với địa chỉ EVM, ứng dụng lấy mạng nhận từ lựa chọn của người dùng hoặc cấu hình của service.
+
+| Mạng hoặc họ định dạng | `target` | Địa chỉ được chấp nhận |
+| --- | --- | --- |
+| Bitcoin mainnet | `bitcoin` | P2PKH, P2SH, P2WPKH, P2WSH và P2TR (Taproot) |
+| EVM | `evm`, `ethereum`, `bsc`, `arbitrum`, `base`, `optimism`, `polygon`, `avalanche-c-chain`, `robinhood-chain` | `0x` và 40 ký tự hex. Dạng trộn hoa thường phải đúng EIP-55 |
+| Solana | `solana` | Base58 giải mã thành 32 byte, gồm cả public key và PDA |
+| TRON | `tron` | Base58Check bắt đầu bằng `T`, hoặc 42 ký tự hex bắt đầu bằng `41` |
+
+Tên mạng EVM tương ứng với Ethereum, BNB Smart Chain, Arbitrum One, Base, OP Mainnet, Polygon PoS, Avalanche C-Chain và Robinhood Chain. Cả tám mạng dùng chung quy tắc địa chỉ. Kết quả kiểm tra mô tả định dạng, còn quyền sở hữu và trạng thái tài khoản cần xác minh riêng.
+
+### Kiểm tra địa chỉ khi chạy job
+
+Dùng `detectBlockchainAddress` nếu job cần lưu loại địa chỉ hoặc địa chỉ chuẩn hóa. Dùng `isBlockchainAddress` với `target` khi đã biết mạng nhận.
+
+```ts
+import { detectBlockchainAddress, isBlockchainAddress } from '@internal/nestjs-common-lib';
+
+const address = '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed';
+console.log(isBlockchainAddress(address, 'polygon')); // true
+console.log(isBlockchainAddress(address, 'tron')); // false
+console.log(detectBlockchainAddress(address));
+// { valid: true, family: 'evm', canonicalAddress: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed' }
+
+console.log(detectBlockchainAddress('418840E6C55B9ADA326D211D818C34A994AECED808'));
+// { valid: true, family: 'tron', format: 'hex', canonicalAddress: 'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL' }
+
+console.log(detectBlockchainAddress('0x1234')); // { valid: false }
+```
+
+Khi bỏ qua `target`, hàm kiểm tra lần lượt Bitcoin, EVM, TRON và Solana. Kết quả Bitcoin có `network: 'mainnet'` và loại địa chỉ trong `type`. `canonicalAddress` của EVM dùng EIP-55, của TRON dùng Base58Check và của Solana giữ nguyên cách viết Base58. Truyền nguyên chuỗi địa chỉ. Khoảng trắng hoặc ký tự xuống dòng làm kết quả kiểm tra thành `false`.
+
+### Kiểm tra địa chỉ qua HTTP trên Fastify
+
+Import `BlockchainAddressModule` trong module chứa controller rồi inject `BlockchainAddressService`. Ví dụ dưới đây dùng một endpoint dành cho form nhập địa chỉ BNB Smart Chain.
+
+```ts
+import { Body, Controller, Module, Post } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { BlockchainAddressModule, BlockchainAddressService } from '@internal/nestjs-common-lib';
+
+@Controller('addresses')
+class AddressController {
+  constructor(private readonly addresses: BlockchainAddressService) {}
+
+  @Post('bsc')
+  check(@Body() body?: { address?: unknown }) {
+    return { valid: this.addresses.isValid(body?.address, 'bsc') };
+  }
+}
+
+@Module({ imports: [BlockchainAddressModule], controllers: [AddressController] })
+class AppModule {}
+
+async function bootstrap() {
+  const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter());
+  await app.listen(3000);
+}
+
+void bootstrap();
+```
+
+```sh
+curl -X POST http://localhost:3000/addresses/bsc \
+  -H 'Content-Type: application/json' \
+  -d '{"address":"0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed"}'
+# {"valid":true}
+```
+
+Gửi địa chỉ TRON vào cùng endpoint sẽ nhận `{"valid":false}`. Dùng `addresses.detect(value)` khi controller cần trả cả thông tin định dạng như ví dụ job.
