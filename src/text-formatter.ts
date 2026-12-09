@@ -9,10 +9,11 @@ function escapeText(value: unknown): string {
 }
 
 export function formatTextLog(record: LogRecord, loggerName: string): string {
-  const { timestamp, level, service, requestId, event, ...fields } = record;
+  const { timestamp, level, service, requestId, event, context, ...fields } = record;
   const label = escapeText(level.toUpperCase()).padStart(5);
   const requestLabel = requestId ? `req:${escapeText(requestId)}` : '-';
-  const source = escapeText(loggerName).padEnd(40);
+  const isHttp = event === 'http.request.started' || event === 'http.request.completed';
+  const source = escapeText(!isHttp && typeof context === 'string' && context.trim() ? context : loggerName).padEnd(40);
   const prefix = `${timestamp} ${label} ${process.pid} --- [${escapeText(service)}] [${requestLabel}] ${source} : `;
 
   if (event === 'http.request.completed') {

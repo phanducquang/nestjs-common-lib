@@ -30,6 +30,16 @@ export class AppLogger {
       this.backend[level](record);
     } catch { /* Logging failure must not replace business response. */ }
   }
+  /** A class-bound facade; the shared logger and request context are never mutated. */
+  withContext(context: string): ContextLogger {
+    if (typeof context !== 'string' || !context.trim()) throw new Error('Logger context must not be empty');
+    const bind = (level: 'info' | 'warn' | 'error' | 'debug' | 'verbose' | 'fatal') =>
+      (message: string, fields: Record<string, unknown> = {}) => this[level](message, { ...fields, context });
+    return Object.freeze({
+      info: bind('info'), warn: bind('warn'), error: bind('error'),
+      debug: bind('debug'), verbose: bind('verbose'), fatal: bind('fatal'),
+    });
+  }
   info(message: string, fields: Record<string, unknown> = {}): void { this.emit('info', 'application.log', {...fields, message}); }
   warn(message: string, fields: Record<string, unknown> = {}): void { this.emit('warn', 'application.log', {...fields, message}); }
   error(message: string, fields: Record<string, unknown> = {}): void { this.emit('error', 'application.log', {...fields, message}); }
@@ -37,3 +47,5 @@ export class AppLogger {
   verbose(message: string, fields: Record<string, unknown> = {}): void { this.emit('trace', 'application.log', {...fields, message}); }
   fatal(message: string, fields: Record<string, unknown> = {}): void { this.emit('fatal', 'application.log', {...fields, message}); }
 }
+
+export type ContextLogger = Readonly<Pick<AppLogger, 'info' | 'warn' | 'error' | 'debug' | 'verbose' | 'fatal'>>;
