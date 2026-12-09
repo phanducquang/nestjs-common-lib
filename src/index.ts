@@ -2,7 +2,7 @@ export { LoggingModule } from './module';
 export { AppLogger } from './logger';
 export { TraceContextService, type RequestContext } from './context';
 export { HttpLogLifecycle, installHttpLogging } from './http-lifecycle';
-export type { LoggingOptions, LoggingAsyncOptions, LogPrincipal, LogRecord } from './options';
+export type { LoggingOptions, LoggingAsyncOptions, LogPrincipal, LogRecord, LogLevel } from './options';
 
 export { loadSpringCloudConfig } from './config-client/client';
 export { SpringCloudConfigError, type ConfigErrorCode, type ConfigProperties, type ConfigValue } from './config-client/environment';
