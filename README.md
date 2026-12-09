@@ -61,7 +61,7 @@ The response includes `x-request-id`. Enable `trustIncomingRequestId` only behin
 
 ## NestJS Logger and logging options (0.2.0)
 
-Use the standard NestJS Logger through the optional adapter. Create the app with `{ bufferLogs: true }`, then call `app.useLogger(app.get(NestLoggerAdapter))` before initialization/listen. Import `NestLoggerAdapter` from this package. Existing `new Logger(Service.name)` calls retain their class context and share the HTTP request ID. Alternatively, use `appLogger.withContext(Service.name)` to obtain an immutable class-bound facade.
+Use the standard NestJS Logger through the optional adapter. Create the app with `{ bufferLogs: true }`, then call `app.useLogger(app.get(NestLoggerAdapter))` before initialization/listen. Import `NestLoggerAdapter` from this package. Existing `new Logger(Service.name)` calls retain their class context and share the HTTP request ID. For NestJS 11 tests that call only `await app.init()` (e.g. Fastify `inject()`), call `app.flushLogs()` before sending requests; HTTP applications normally flush startup logs on `app.listen()`. Alternatively, use `appLogger.withContext(Service.name)` to obtain an immutable class-bound facade.
 
 ```ts
 const production = process.env.NODE_ENV === 'production';

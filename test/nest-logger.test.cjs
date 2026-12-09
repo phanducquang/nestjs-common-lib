@@ -74,14 +74,25 @@ test('Nest bootstrap and native Logger use the adapter with Fastify request corr
     app.useLogger(app.get(NestLoggerAdapter));
     installHttpLogging(app);
     await app.init();
+    // HTTP apps flush automatically on listen(), not on init() in NestJS 11.
+    // Detach the startup buffer before handling requests to preserve ALS context.
+    app.flushLogs();
+    assert.ok(records.some(r => r.context === 'NestFactory'), 'startup logs should be flushed before requests');
     const response = await app.getHttpAdapter().getInstance().inject({ method: 'GET', url: '/run' });
     assert.equal(response.statusCode, 200);
     const id = response.headers['x-request-id'];
-    assert.ok(records.some(r => r.msg === 'inside' && r.context === 'Api' && r.requestId === id));
+    assert.ok(id, 'response must include x-request-id');
+    const inside = records.filter(r => r.msg === 'inside');
+    assert.equal(inside.length, 1, 'native Logger should emit exactly once during request');
+    assert.equal(inside[0].context, 'Api');
+    assert.equal(inside[0].requestId, id);
     assert.ok(records.some(r => r.event === 'http.request.completed' && r.requestId === id));
-    assert.ok(records.some(r => r.context === 'NestFactory'));
   } finally {
-    await app.close();
-    Logger.overrideLogger(true);
+    try {
+      await app.close();
+    } finally {
+      Logger.flush();
+      Logger.overrideLogger(true);
+    }
   }
 });
