@@ -1,5 +1,9 @@
 # Kế hoạch NestJS Common Lib
 
+## Kế hoạch Logging Enhancement
+
+Xem [LOGGING-ENHANCEMENT-PLAN.md](docs/LOGGING-ENHANCEMENT-PLAN.md) — mở rộng logging tương thích NestJS Logger; không refactor hiệu năng.
+
 `@internal/nestjs-common-lib` cung cấp các module hạ tầng có thể dùng lại giữa các dự án NestJS 11 chạy trên Node.js 22 trở lên. Ứng dụng đăng ký module theo nhu cầu. Phạm vi hiện tại gồm ghi log HTTP, log ứng dụng và đọc cấu hình từ Spring Cloud Config Server.
 
 ## Kế hoạch tích hợp Pino

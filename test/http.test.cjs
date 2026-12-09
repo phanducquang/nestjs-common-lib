@@ -343,3 +343,39 @@ for (const platform of ['express', 'fastify']) test(`${platform}: text access lo
     await app.close();
   }
 });
+
+for (const platform of ['express','fastify']) test(platform + ': regex exclusions preserve request ID and application logs', { timeout: 10000 }, async () => {
+  const records = [];
+  class Api {
+    constructor(logger, context) { this.logger = logger; this.context = context; }
+    run() { this.logger.info('inside excluded fixture'); return { requestId: this.context.getRequestId() }; }
+  }
+  Inject(AppLogger)(Api, undefined, 0); Inject(TraceContextService)(Api, undefined, 1);
+  Controller()(Api);
+  route(Api, 'run', Get(['health', 'fw', 'fw/search', 'fw-test']));
+  class App {}
+  Module({ controllers: [Api], imports: [LoggingModule.forRoot({
+    serviceName: 'regex-fixture', format: 'json', excludePaths: ['/health', /^\/fw(?:\/|$)/g],
+    destination: { write: line => records.push(JSON.parse(line)) },
+  })] })(App);
+  const app = await createApp(App, platform);
+  try {
+    installHttpLogging(app);
+    await app.listen(0, '127.0.0.1');
+    const base = 'http://127.0.0.1:' + app.getHttpServer().address().port;
+    for (const path of ['/health?check=true', '/fw', '/fw/search', '/fw/search?x=1', '/fw-test']) {
+      const response = await fetch(base + path, { headers: { connection: 'close' }, signal: AbortSignal.timeout(3000) });
+      assert.equal(response.status, 200);
+      const id = response.headers.get('x-request-id');
+      assert.ok(id);
+      assert.equal((await response.json()).requestId, id);
+      assert.ok(records.some(r => r.requestId === id && r.msg === 'inside excluded fixture'));
+      if (path === '/fw-test') {
+        await waitForRecord(records, r => r.requestId === id && r.event === 'http.request.completed');
+        assert.equal(records.filter(r => r.requestId === id && r.event.startsWith('http.request.')).length, 2);
+      } else {
+        assert.equal(records.filter(r => r.requestId === id && r.event.startsWith('http.request.')).length, 0);
+      }
+    }
+  } finally { await app.close(); }
+});

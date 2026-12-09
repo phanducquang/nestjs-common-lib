@@ -2,7 +2,7 @@ import { Inject, Injectable, INestApplication } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { performance } from 'node:perf_hooks';
-import { LOGGING_OPTIONS, LoggingOptions, LogPrincipal } from './options';
+import { LOGGING_OPTIONS, LoggingOptions, LogPrincipal, isExcludedPath } from './options';
 import { RequestContext, TraceContextService } from './context';
 import { AppLogger } from './logger';
 
@@ -40,7 +40,7 @@ export class HttpLogLifecycle {
     const requestId = this.options.trustIncomingRequestId && typeof incoming === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(incoming) ? incoming : randomUUID();
     // Strip query string (may contain credentials); do not decode path.
     const path = (req.url ?? '/').split('?')[0];
-    const ctx: RequestContext = {requestId, method: req.method ?? 'UNKNOWN', path, startedAt: performance.now(), excluded: this.options.excludePaths?.includes(path) ?? false};
+    const ctx: RequestContext = {requestId, method: req.method ?? 'UNKNOWN', path, startedAt: performance.now(), excluded: isExcludedPath(path, this.options.excludePaths ?? [])};
     this.requests.set(req, ctx);
     setId(requestId);
     const fields = {method: ctx.method, path: ctx.path};

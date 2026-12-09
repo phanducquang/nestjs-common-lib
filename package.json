@@ -1,6 +1,6 @@
 {
   "name": "@internal/nestjs-common-lib",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Reusable NestJS modules for HTTP and application logging, request correlation, and Spring Cloud Config",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

@@ -51,13 +51,36 @@ void bootstrap();
 
 Register the global module once per app. Use `LoggingModule.forRootAsync({ imports, inject, useFactory })` for injected configuration. You can also install the hook with `app.get(HttpLogLifecycle).install(app)`.
 
-Inject `AppLogger` for application logs via `info`, `warn`, `error` and `debug`, each accepting a message and optional fields. Pass an exception as `{ err }` to include its message and stack with `logger.error('Operation failed', { err })`. Inject `TraceContextService` to read the current request ID with `getRequestId()`. Pino writes Spring-style text to stdout by default. Set `level` and `redact` in `LoggingModule.forRoot()` or `forRootAsync()` to filter and redact either output format. A custom `destination.write(line)` receives the final line. Synchronous destination exceptions are isolated from the request.
+Inject `AppLogger` for application logs via `info`, `warn`, `error`, `debug`, `verbose` (Pino trace) and `fatal`, each accepting a message and optional fields. Pass an exception as `{ err }` to include its message and stack with `logger.error('Operation failed', { err })`. Inject `TraceContextService` to read the current request ID with `getRequestId()`. Pino writes Spring-style text to stdout by default. Set `level` and `redact` in `LoggingModule.forRoot()` or `forRootAsync()` to filter and redact either output format. A custom `destination.write(line)` receives the final line. Synchronous destination exceptions are isolated from the request.
 
 Pino is installed with the library. Set `format: 'json'` for JSON output with numeric `level` and application messages in `msg`. [Fastify and Pino example](<USAGE.md#lọc-và-che-dữ-liệu-bằng-pino>)
 
-The default text format emits one terminal event per request. JSON enables both `http.request.started` and `http.request.completed` by default. The terminal event includes `durationMs`, `slow`, `outcome`, the status sent to the client when available, and controller and handler names when available. SSE requests log completion when the stream ends or the client disconnects. `excludePaths` matches exact paths and suppresses automatic HTTP events. `logRequestStart` and `logRequestEnd` control those events independently.
+The default text format emits one terminal event per request. JSON enables both `http.request.started` and `http.request.completed` by default. The terminal event includes `durationMs`, `slow`, `outcome`, the status sent to the client when available, and controller and handler names when available. SSE requests log completion when the stream ends or the client disconnects. `excludePaths` accepts exact strings and regular expressions matched against the path without query parameters. Exclusions suppress automatic HTTP events, not application logs or request correlation. `logRequestStart` and `logRequestEnd` control those events independently.
 
 The response includes `x-request-id`. Enable `trustIncomingRequestId` only behind a trusted proxy that supplies the header. Accepted IDs contain 1–128 ASCII letters, digits, or `_.:-`. Automatically generated HTTP logs omit bodies, query strings, headers, error messages and stacks. Paths and application log fields can contain sensitive data.
+
+## NestJS Logger and logging options (0.2.0)
+
+Use the standard NestJS Logger through the optional adapter. Create the app with `{ bufferLogs: true }`, then call `app.useLogger(app.get(NestLoggerAdapter))` before initialization/listen. Import `NestLoggerAdapter` from this package. Existing `new Logger(Service.name)` calls retain their class context and share the HTTP request ID. Alternatively, use `appLogger.withContext(Service.name)` to obtain an immutable class-bound facade.
+
+```ts
+const production = process.env.NODE_ENV === 'production';
+const application = process.env.APP_NAME || 'nestjs-service';
+const logging = LoggingModule.forRoot({
+  serviceName: application,
+  format: production ? 'json' : 'text',
+  level: production ? 'info' : 'debug',
+  colorize: !production,
+  splitErrorStream: true,
+  excludePaths: ['/health', /^\/fw(?:\/|$)/],
+  logRequestStart: false,
+  bindings: { application, environment: process.env.NODE_ENV || 'development', pid: process.pid },
+});
+```
+
+Colorize defaults to false and applies only to the text level label. Split routing defaults to false; when enabled, TRACE through WARN use stdout, ERROR and FATAL use stderr, without duplication. Do not combine `splitErrorStream: true` with `destination`. Static bindings are merged into JSON and application text records (not the fixed HTTP text layout); per-event fields win, while reserved system and HTTP keys cannot be set by bindings. Pino redaction still applies. The error serializer now defaults to `stdSerializers.errWithCause`; nested causes retain their properties and text displays available nested stacks on indented lines. Use `level: 'trace'` for verbose logs; fatal does not terminate the process.
+
+The adapter is opt-in. Nest object messages are stored as `data`, extra arguments as `params`, and errors as `err`. Trailing strings follow the Nest context convention; for a supplied stack prefer `error(message, stack, context)`. This is not a drop-in replacement for `PinoLogger` or the old pino-http JSON schema. See [USAGE.md](USAGE.md#thay-thế-nestjs-pino) for migration.
 
 ## Text access logs
 
