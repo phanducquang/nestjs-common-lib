@@ -62,3 +62,59 @@ for (const format of ['json', 'text']) test(format + ' supports trace and fatal 
   new AppLogger({ ...options, level: 'silent' }, context).fatal('hidden');
   assert.equal(lines.length, 6);
 });
+
+test('colorize only emits ANSI in text level and escapes untrusted control characters', () => {
+  const lines = [];
+  const context = new TraceContextService();
+  const options = { serviceName: 'fixture', colorize: true, destination: { write: line => lines.push(line) } };
+  new AppLogger({ ...options, format: 'text' }, context).info('input\u001b[31m');
+  new AppLogger({ ...options, format: 'json' }, context).info('input');
+  assert.match(lines[0], /\x1b\[32m INFO\x1b\[0m/);
+  assert.equal((lines[0].match(/\x1b/g) ?? []).length, 2);
+  assert.match(lines[0], /input\\u\{1b\}/);
+  assert.doesNotMatch(lines[1], /\x1b/);
+});
+
+for (const format of ['json','text']) test(format + ' routes each level exactly once to stdout or stderr', t => {
+  const stdout = [], stderr = [];
+  for (const [stream, output] of [[process.stdout, stdout], [process.stderr, stderr]]) {
+    const original = stream.write.bind(stream);
+    t.mock.method(stream, 'write', (chunk, ...args) => {
+      if (typeof chunk === 'string' && chunk.includes('split-fixture')) { output.push(chunk); return true; }
+      return original(chunk, ...args);
+    });
+  }
+  const logger = new AppLogger({ serviceName: 'split-fixture', format, splitErrorStream: true, level: 'trace' }, new TraceContextService());
+  for (const level of ['verbose','debug','info','warn','error','fatal']) logger[level](level);
+  assert.equal(stdout.length, 4);
+  assert.equal(stderr.length, 2);
+  if (format === 'json') {
+    assert.deepEqual(stdout.map(line => JSON.parse(line).level), [10,20,30,40]);
+    assert.deepEqual(stderr.map(line => JSON.parse(line).level), [50,60]);
+  } else {
+    assert.deepEqual(stdout.map(line => line.match(/Z\s+(TRACE|DEBUG|INFO|WARN) /)?.[1]), ['TRACE','DEBUG','INFO','WARN']);
+    assert.deepEqual(stderr.map(line => line.match(/Z\s+(ERROR|FATAL) /)?.[1]), ['ERROR','FATAL']);
+  }
+});
+
+test('custom destination and splitErrorStream are mutually exclusive', () => {
+  const options = { serviceName: 'fixture', splitErrorStream: true, destination: { write() {} } };
+  assert.throws(() => normalizeOptions(options), /splitErrorStream/);
+  assert.throws(() => new AppLogger(options, new TraceContextService()), /splitErrorStream/);
+});
+
+test('text shows nested cause stacks once and honors redaction before formatting', () => {
+  const lines = [];
+  const options = { serviceName: 'fixture', format: 'text', destination: { write: line => lines.push(line) } };
+  const cause = Object.assign(new Error('root'), { code: 'ECONNREFUSED' });
+  cause.stack = 'Error: root\n    at root (root.js:1:2)';
+  const err = new Error('outer', { cause });
+  err.stack = 'Error: outer\n    at outer (outer.js:1:2)';
+  new AppLogger(options, new TraceContextService()).error('failed', { err });
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /Caused by: Error: root\n/);
+  assert.equal((lines[0].match(/at root/g) ?? []).length, 1);
+  assert.match(lines[0], /ECONNREFUSED/);
+  new AppLogger({ ...options, redact: { paths: ['err.cause.stack'], remove: true } }, new TraceContextService()).error('failed', { err });
+  assert.doesNotMatch(lines[1], /at root|Caused by: Error: root/);
+});

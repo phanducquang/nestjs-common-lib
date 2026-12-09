@@ -26,6 +26,8 @@ export interface LoggingOptions {
   level?: LogRecord['level'] | 'silent';
   bindings?: Readonly<Record<string, unknown>>;
   redact?: LoggerOptions['redact'];
+  colorize?: boolean;
+  splitErrorStream?: boolean;
   destination?: DestinationStream;
 }
 export interface LoggingAsyncOptions extends Pick<ModuleMetadata, 'imports'> {
@@ -55,11 +57,14 @@ export function normalizeOptions(o: LoggingOptions): LoggingOptions {
   if ('writer' in o) throw new Error('Use destination.write(line) instead of writer.write(record)');
   if (!o.serviceName?.trim()) throw new Error('serviceName is required');
   if (o.slowThresholdMs !== undefined && (!Number.isFinite(o.slowThresholdMs) || o.slowThresholdMs < 0)) throw new Error('Invalid slowThresholdMs');
+  if (o.splitErrorStream && o.destination) throw new Error('splitErrorStream cannot be combined with destination');
   const format = o.format ?? DEFAULT_LOG_FORMAT;
   if (format !== 'json' && format !== 'text') throw new Error('Invalid log format');
   return {
     ...o,
     format,
+    colorize: o.colorize === true,
+    splitErrorStream: o.splitErrorStream === true,
     logRequestStart: o.logRequestStart ?? (format === 'json'),
     logRequestEnd: o.logRequestEnd ?? true,
     slowThresholdMs: o.slowThresholdMs ?? 1000,

@@ -1,4 +1,4 @@
-import pino, { stdSerializers } from 'pino';
+import pino, { multistream, stdSerializers } from 'pino';
 import { DEFAULT_LOG_FORMAT, type LoggingOptions, type LogRecord } from './options';
 import { formatTextLog } from './text-formatter';
 
@@ -12,17 +12,25 @@ const textLevels: Readonly<Partial<Record<number, LogRecord['level']>>> = {
 };
 
 export function createLoggingBackend(options: LoggingOptions): pino.Logger {
+  if (options.splitErrorStream && options.destination) {
+    throw new Error('splitErrorStream cannot be combined with destination');
+  }
   const destination = options.destination ?? process.stdout;
   const loggerName = options.loggerName ?? 'HttpLogLifecycle';
-  const output = (options.format ?? DEFAULT_LOG_FORMAT) === 'text' ? {
+  const format = options.format ?? DEFAULT_LOG_FORMAT;
+  const output = format === 'text' ? {
     write(line: string) {
       const { level, msg, ...fields } = JSON.parse(line);
       const label = textLevels[level];
       if (!label) return;
       if (msg !== undefined) fields.message = msg;
-      destination.write(formatTextLog({ ...fields, level: label }, loggerName) + '\n');
+      const stream = options.splitErrorStream && level >= 50 ? process.stderr : destination;
+      stream.write(formatTextLog({ ...fields, level: label }, loggerName, options.colorize === true) + '\n');
     },
-  } : destination;
+  } : options.splitErrorStream ? multistream([
+    { level: 'trace', stream: process.stdout },
+    { level: 'error', stream: process.stderr },
+  ], { dedupe: true }) : destination;
 
   return pino({
     level: options.level ?? 'debug',
