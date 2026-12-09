@@ -399,6 +399,8 @@ export class FinanceService {
 }
 ```
 
+Khi test bằng Fastify `inject()` hoặc chỉ gọi `await app.init()` thay vì `app.listen()`, gọi thêm `app.flushLogs()` sau init và trước request đầu tiên. NestJS 11 giữ log trong buffer khi bật `bufferLogs: true`; nếu flush sau request, log nghiệp vụ có thể mất request ID do không còn ALS context. Với bootstrap HTTP thông thường dùng `app.listen()`, Nest tự flush mặc định.
+
 Hoặc inject `AppLogger` và gọi `appLogger.withContext(FinanceService.name)` một lần khi khởi tạo service. Facade không thay đổi context của singleton. JSON có trường context; Text dùng tên class thay nhãn logger của application log. HTTP Text vẫn dùng loggerName. Logger không có context giữ fallback loggerName cũ.
 
 `verbose()` tương ứng Pino trace (level 10) nên cần `level: 'trace'` để ghi. `fatal()` tương ứng level 60, không dừng process. Với Nest adapter, object message vào data, extra params vào params, Error vào err. Chuỗi cuối theo quy ước context của Nest; dùng `logger.error(message, stack, context)` nếu cần chỉ định stack rõ ràng. Adapter không hỗ trợ API riêng PinoLogger/InjectPinoLogger/assign hoặc runtime setLogLevels. Không giữ schema req/res/responseTime hay formatter pino-pretty cũ; cập nhật truy vấn dashboard nếu cần. Timestamp vẫn ISO UTC, không tự thêm request metadata ngoài requestId.
