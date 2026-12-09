@@ -28,7 +28,7 @@ npm pack --pack-destination /tmp
 Sau đó chạy trong repo ứng dụng. Dùng đúng tên file mà `npm pack` in ra nếu phiên bản đã thay đổi.
 
 ```sh
-npm install /tmp/internal-nestjs-common-lib-0.1.0.tgz
+npm install /tmp/internal-nestjs-common-lib-0.2.0.tgz
 ```
 
 Nếu tổ chức đã phát hành package lên Nexus, cấu hình npm dùng registry group của tổ chức rồi chạy `npm install @internal/nestjs-common-lib`. [Cấu hình Nexus](README.md#nexus)
@@ -162,7 +162,7 @@ export class FinanceController {
 }
 ```
 
-`AppLogger.info/warn/error/debug` nhận message và fields. `[application.log]` là nhãn sự kiện cho bản ghi do ứng dụng gọi qua các phương thức này. Trong JSON, nhãn nằm ở `event: "application.log"`, nội dung nằm ở `msg` và các trường nghiệp vụ xuất hiện cùng cấp. Khi ghi trong request HTTP, access log và log ứng dụng dùng cùng `requestId`. `TraceContextService.getRequestId()` hữu ích khi cần chuyển ID sang một HTTP call khác. Ngoài ngữ cảnh request, hàm trả `undefined`. Worker hoặc job chỉ cần đăng ký `LoggingModule` và inject `AppLogger`.
+`AppLogger.info/warn/error/debug/verbose/fatal` nhận message và fields. `[application.log]` là nhãn sự kiện cho bản ghi do ứng dụng gọi qua các phương thức này. Trong JSON, nhãn nằm ở `event: "application.log"`, nội dung nằm ở `msg` và các trường nghiệp vụ xuất hiện cùng cấp. Khi ghi trong request HTTP, access log và log ứng dụng dùng cùng `requestId`. `TraceContextService.getRequestId()` hữu ích khi cần chuyển ID sang một HTTP call khác. Ngoài ngữ cảnh request, hàm trả `undefined`. Worker hoặc job chỉ cần đăng ký `LoggingModule` và inject `AppLogger`.
 
 Khi cần đặt tên sự kiện riêng, gọi `logger.emit('error', 'finance.trend.failed', { message: 'Failed to load industry trend', err })`. Text hiển thị `[finance.trend.failed]` và JSON ghi `event: "finance.trend.failed"`.
 
@@ -170,7 +170,7 @@ Nếu gateway tin cậy chủ động gắn `x-request-id`, đặt `trustIncomin
 
 ### Ghi exception bằng AppLogger
 
-Khi bắt lỗi trong service, truyền thông báo nghiệp vụ làm đối số đầu tiên và đặt đối tượng `Error` vào khóa `err` của đối số thứ hai. Pino ghi loại lỗi, thông báo gốc và stack trace. Ví dụ dùng `AppLogger` đã inject như ở trên. [Pino serializers](https://github.com/pinojs/pino/blob/main/docs/api.md#serializers-object)
+Khi bắt lỗi trong service, truyền thông báo nghiệp vụ làm đối số đầu tiên và đặt đối tượng `Error` vào khóa `err` của đối số thứ hai. Pino dùng `errWithCause` mặc định, giữ loại lỗi, thông báo gốc, stack trace, thuộc tính bổ sung và cause lồng nhau. Text hiển thị stack của cause theo các dòng `Caused by:` nếu stack chưa bị redaction loại bỏ. Ví dụ dùng `AppLogger` đã inject như ở trên. [Pino serializers](https://github.com/pinojs/pino/blob/main/docs/api.md#serializers-object)
 
 ```ts
 import type { AppLogger } from '@internal/nestjs-common-lib';
@@ -249,7 +249,7 @@ Gọi endpoint mẫu sau khi thêm log nghiệp vụ. Nếu lời gọi `AppLogg
 
 Với `format: 'text'`, Pino che dữ liệu trước khi formatter dựng dòng log. Với `principal.name` được che bằng giá trị mặc định, ô danh tính có thể hiện `[\u{5b}Redacted\u{5d}(42)]` do formatter thoát dấu ngoặc nằm trong giá trị. Nếu chọn `remove: true` để xóa tên hoặc ID, ô danh tính hiển thị `anonymous(-1)`. Chọn các đường dẫn cần che dựa trên cấu trúc bản ghi của service. [Pino redaction](https://github.com/pinojs/pino/blob/main/docs/redaction.md)
 
-Trong JSON, `level` là số (`20` debug, `30` info, `40` warn, `50` error), `msg` chứa nội dung log ứng dụng và `timestamp` giữ dạng ISO. [Pino API](https://github.com/pinojs/pino/blob/main/docs/api.md)
+Trong JSON, `level` là số (`10` trace, `20` debug, `30` info, `40` warn, `50` error, `60` fatal), `msg` chứa nội dung log ứng dụng và `timestamp` giữ dạng ISO. [Pino API](https://github.com/pinojs/pino/blob/main/docs/api.md)
 
 ### Đích xuất tùy chỉnh
 
@@ -336,6 +336,75 @@ Thêm `logging` vào `AppModule.imports` và giữ bootstrap Fastify như ví d�
 
 Đổi các phần tử trong `columns` để chọn trường và thứ tự hiển thị. Nếu cần hiển thị danh tính, cấu hình `resolvePrincipal` và lấy trường `principal` từ bản ghi JSON.
 
+### Thay thế nestjs-pino
+
+Khi dùng 0.2.0, có thể giữ `Logger` từ `@nestjs/common` trong các service. Bỏ `LoggerModule` của nestjs-pino khỏi module, đăng ký `LoggingModule` và một hook HTTP duy nhất. Cấu hình dưới đây dùng JSON ở production và text có màu ở development, bỏ HTTP access log cho /health và /fw/* nhưng vẫn tạo request ID và ghi được log nghiệp vụ.
+
+```ts
+import { Module } from '@nestjs/common';
+import { LoggingModule } from '@internal/nestjs-common-lib';
+
+const production = process.env.NODE_ENV === 'production';
+const application = process.env.APP_NAME || 'nestjs-service';
+
+@Module({
+  imports: [
+    LoggingModule.forRoot({
+      serviceName: application,
+      format: production ? 'json' : 'text',
+      level: production ? 'info' : 'debug',
+      colorize: !production,
+      splitErrorStream: true,
+      logRequestStart: false,
+      excludePaths: ['/health', /^\/fw(?:\/|$)/],
+      bindings: {
+        application,
+        environment: process.env.NODE_ENV || 'development',
+        pid: process.pid,
+      },
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+Chỉ bật `trustIncomingRequestId: true` nếu proxy tin cậy cung cấp ID. Trong main.ts:
+
+```ts
+import { NestFactory } from '@nestjs/core';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { NestLoggerAdapter, installHttpLogging } from '@internal/nestjs-common-lib';
+import { AppModule } from './app.module';
+
+async function bootstrap() {
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule, new FastifyAdapter(), { bufferLogs: true },
+  );
+  app.useLogger(app.get(NestLoggerAdapter));
+  installHttpLogging(app);
+  await app.listen(3000, '0.0.0.0');
+}
+void bootstrap();
+```
+
+```ts
+import { Injectable, Logger } from '@nestjs/common';
+
+@Injectable()
+export class FinanceService {
+  private readonly logger = new Logger(FinanceService.name);
+  run() {
+    this.logger.log('Loading industry trends');
+  }
+}
+```
+
+Hoặc inject `AppLogger` và gọi `appLogger.withContext(FinanceService.name)` một lần khi khởi tạo service. Facade không thay đổi context của singleton. JSON có trường context; Text dùng tên class thay nhãn logger của application log. HTTP Text vẫn dùng loggerName. Logger không có context giữ fallback loggerName cũ.
+
+`verbose()` tương ứng Pino trace (level 10) nên cần `level: 'trace'` để ghi. `fatal()` tương ứng level 60, không dừng process. Với Nest adapter, object message vào data, extra params vào params, Error vào err. Chuỗi cuối theo quy ước context của Nest; dùng `logger.error(message, stack, context)` nếu cần chỉ định stack rõ ràng. Adapter không hỗ trợ API riêng PinoLogger/InjectPinoLogger/assign hoặc runtime setLogLevels. Không giữ schema req/res/responseTime hay formatter pino-pretty cũ; cập nhật truy vấn dashboard nếu cần. Timestamp vẫn ISO UTC, không tự thêm request metadata ngoài requestId.
+
+Global bindings có trong JSON và phần metadata của application Text, không nối vào access Text. Các key level, msg, message, timestamp, service, requestId, event, context, err và HTTP lifecycle được bỏ qua trong bindings. Redaction áp dụng trước formatter. Chỉ bật colorize khi muốn terminal có ANSI; JSON không được thêm màu. Không cấu hình cùng lúc custom destination và splitErrorStream.
+
 ### Tùy chọn logging
 
 | Tùy chọn | Mặc định và tác dụng |
@@ -343,13 +412,16 @@ Thêm `logging` vào `AppModule.imports` và giữ bootstrap Fastify như ví d�
 | `serviceName` | Bắt buộc. Tên ứng dụng xuất hiện trong log |
 | `format` | `text` mặc định ghi dạng văn bản. Chọn `json` để ghi JSON từng dòng |
 | `logRequestStart`, `logRequestEnd` | JSON bật cả hai. Text mặc định chỉ bật log lúc kết thúc |
-| `excludePaths` | Danh sách rỗng. Khớp chính xác path sau khi bỏ query |
+| `excludePaths` | Danh sách rỗng. String khớp chính xác, RegExp so khớp path sau khi bỏ query |
 | `slowThresholdMs` | 1.000 ms. Đặt ví dụ `500` để request thành công từ 500 ms được ghi ở mức `warn` |
 | `trustIncomingRequestId` | `false`. Bật khi proxy tin cậy cấp ID cho request |
 | `loggerName` | `HttpLogLifecycle`. Nhãn nguồn trên dòng text |
 | `resolvePrincipal` | Resolver đồng bộ tùy chọn cho danh tính lúc request kết thúc |
-| `level` | `debug`. Chọn `info`, `warn`, `error` hoặc `silent` theo nhu cầu |
+| `level` | `debug`. Chọn `trace`, `debug`, `info`, `warn`, `error`, `fatal` hoặc `silent` |
 | `redact` | Đường dẫn hoặc tùy chọn redaction của Pino |
+| `colorize` | `false`. Chỉ tô màu log level trong text bằng ANSI |
+| `splitErrorStream` | `false`. Khi bật, ERROR/FATAL ghi stderr, TRACE–WARN ghi stdout; không kết hợp với `destination` |
+| `bindings` | `{}`. Metadata tĩnh cho JSON và application text; field theo từng event ưu tiên, key hệ thống được bảo vệ |
 | `destination` | Mặc định ghi stdout. Đích tùy chỉnh nhận chuỗi JSON hoặc text đã định dạng |
 
 HTTP 4xx, request chậm và client ngắt kết nối ghi `warn`. HTTP 5xx đã hoàn tất ghi `error`. Text hiển thị `[ABORTED]` nếu client ngắt trước khi gửi headers. Nếu đã gửi headers, dòng log giữ status thực và thêm `[aborted]`. Với SSE, log kết thúc xuất hiện khi stream đóng hoặc client ngắt.

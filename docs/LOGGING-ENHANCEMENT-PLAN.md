@@ -22,3 +22,7 @@ Baseline: `b614e6230f413b5da7c722edbdc802ee5ae75610`. Giữ NestJS 11, Node >=22
 
 ## Nhật ký
 - 2026-12-09: baseline main b614e62; 23 test pass được ghi trong tài liệu cũ, chưa chạy lại. GitHub connector cho phép chỉnh source nhưng môi trường shell không phân giải DNS github.com/npm registry và không có graphify CLI hoặc graphify-out. Baseline test/graph bị chặn; không giả lập kết quả.
+- G-LE1: commit 5bba6ef — implementation L03/L04/L07/L08 và unit tests đã viết; chưa chạy được test/Graphify (thiếu deps/CLI, DNS).
+- G-LE2: commit e13d627 — implementation L01/L06, export adapter, facade và test Nest/Fastify; chưa chạy được test/Graphify.
+- G-LE3: commit 43b7b33 — implementation L02/L05, nested cause text và test output routing/redaction; chưa chạy được test/Graphify.
+- G-LE4: cập nhật README/USAGE, thêm HTTP regex integration cho Express/Fastify, chuẩn bị version 0.2.0 đồng bộ lockfile. Chưa có runtime verification; không đánh dấu phase nghiệm thu hoàn thành. PR cần chạy npm ci, npm test, npm pack --dry-run và graphify update . trong môi trường có dependencies/CLI trước merge. Không publish Nexus.
