@@ -5,7 +5,7 @@
 - **Logging** provides HTTP lifecycle logs, request correlation, and an injectable application logger. Fastify is the primary adapter in the examples, with support for Express too. Pino provides JSON and Spring-style text output over HTTP/1.1.
 - **Configuration** provides a Spring Cloud Config Client for applications that share a Config Server with Java services. Set `SPRING_CONFIG_IMPORT` to load remote configuration.
 
-[Hướng dẫn sử dụng tiếng Việt](<Hướng dẫn sử dụng.md>)
+[Hướng dẫn sử dụng tiếng Việt](<USAGE.md>)
 
 ## HTTP and application logging
 
@@ -53,7 +53,7 @@ Register the global module once per app. Use `LoggingModule.forRootAsync({ impor
 
 Inject `AppLogger` for application logs via `info`, `warn`, `error` and `debug`, each accepting a message and optional fields. Pass an exception as `{ err }` to include its message and stack with `logger.error('Operation failed', { err })`. Inject `TraceContextService` to read the current request ID with `getRequestId()`. Pino writes Spring-style text to stdout by default. Set `level` and `redact` in `LoggingModule.forRoot()` or `forRootAsync()` to filter and redact either output format. A custom `destination.write(line)` receives the final line. Synchronous destination exceptions are isolated from the request.
 
-Pino is installed with the library. Set `format: 'json'` for JSON output with numeric `level` and application messages in `msg`. [Fastify and Pino example](<Hướng dẫn sử dụng.md#lọc-và-che-dữ-liệu-bằng-pino>)
+Pino is installed with the library. Set `format: 'json'` for JSON output with numeric `level` and application messages in `msg`. [Fastify and Pino example](<USAGE.md#lọc-và-che-dữ-liệu-bằng-pino>)
 
 The default text format emits one terminal event per request. JSON enables both `http.request.started` and `http.request.completed` by default. The terminal event includes `durationMs`, `slow`, `outcome`, the status sent to the client when available, and controller and handler names when available. SSE requests log completion when the stream ends or the client disconnects. `excludePaths` matches exact paths and suppresses automatic HTTP events. `logRequestStart` and `logRequestEnd` control those events independently.
 

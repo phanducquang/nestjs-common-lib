@@ -1,6 +1,6 @@
 ## Hướng dẫn sử dụng
 
-- Khi thêm tính năng hoặc thay đổi API public, cách cài đặt, cấu hình, giá trị mặc định hay hành vi mà người dùng quan sát được, cập nhật [Hướng dẫn sử dụng](<Hướng dẫn sử dụng.md>) trong cùng thay đổi.
+- Khi thêm tính năng hoặc thay đổi API public, cách cài đặt, cấu hình, giá trị mặc định hay hành vi mà người dùng quan sát được, cập nhật [Hướng dẫn sử dụng](<USAGE.md>) trong cùng thay đổi.
 - Viết hướng dẫn theo hành vi đã triển khai. Bổ sung cách bật tính năng, ví dụ cấu hình hoặc đoạn mã và kết quả người dùng có thể kiểm tra khi phù hợp. Sửa các ví dụ bị ảnh hưởng bởi thay đổi.
 - Dùng Fastify cho hướng dẫn cài đặt, bootstrap và ví dụ có HTTP adapter. Mô tả Express trong ghi chú tương thích khi cần.
 
