@@ -6,10 +6,24 @@ export type ConfigProperties = Readonly<Record<string, ConfigValue>>;
 export type ConfigErrorCode = 'options' | 'timeout' | 'unavailable' | 'not-found'
   | 'http' | 'tls' | 'response' | 'aborted' | 'missing-key' | 'placeholder' | 'validation';
 
+export interface SpringCloudConfigErrorDetails {
+  /** Stable, secret-free cause within the code, such as `insecure-transport` or `version-mismatch`. */
+  readonly reason?: string;
+  /** Configuration key being read or the placeholder that could not be resolved. */
+  readonly key?: string;
+}
+
 export class SpringCloudConfigError extends Error {
-  constructor(public readonly code: ConfigErrorCode, public readonly status?: number) {
-    super('Spring Cloud Config: ' + code + (status === undefined ? '' : ' (HTTP ' + status + ')'));
+  readonly reason?: string;
+  readonly key?: string;
+
+  constructor(public readonly code: ConfigErrorCode, public readonly status?: number, details: SpringCloudConfigErrorDetails = {}) {
+    const extra = [details.reason, details.key === undefined ? undefined : 'key ' + JSON.stringify(details.key)]
+      .filter(Boolean).join(', ');
+    super('Spring Cloud Config: ' + code + (status === undefined ? '' : ' (HTTP ' + status + ')') + (extra ? ' [' + extra + ']' : ''));
     this.name = 'SpringCloudConfigError';
+    if (details.reason !== undefined) this.reason = details.reason;
+    if (details.key !== undefined) this.key = details.key;
   }
 }
 
@@ -35,7 +49,7 @@ export function parseEnvironment(value: unknown): ConfigEnvironment {
     || !Array.isArray(value.profiles) || !value.profiles.every(profile => typeof profile === 'string')
     || !Array.isArray(value.propertySources) || !value.propertySources.every(isSource)
     || !['label', 'version', 'state'].every(key => value[key] == null || typeof value[key] === 'string')) {
-    throw new SpringCloudConfigError('response');
+    throw new SpringCloudConfigError('response', undefined, { reason: 'invalid-environment' });
   }
   return value as unknown as ConfigEnvironment;
 }

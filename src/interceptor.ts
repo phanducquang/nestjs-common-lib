@@ -10,7 +10,10 @@ export class HttpLogInterceptor implements NestInterceptor {
     if (execution.getType() !== 'http') return next.handle();
     const req = execution.switchToHttp().getRequest<IncomingMessage & {raw?: IncomingMessage}>();
     const ctx = this.lifecycle.lookup(req.raw ?? req) ?? this.context.get();
-    if (!ctx) return next.handle();
+    if (!ctx) {
+      this.lifecycle.reportMissingContext();
+      return next.handle();
+    }
     ctx.controller = execution.getClass().name;
     ctx.handler = execution.getHandler().name;
     return new Observable(subscriber => this.context.run(ctx, () => defer(() => next.handle()).pipe(catchError((error: unknown) => {

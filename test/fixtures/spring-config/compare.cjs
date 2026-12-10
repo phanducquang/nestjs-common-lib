@@ -8,6 +8,9 @@ const { pathToFileURL } = require('node:url');
 const { promisify } = require('node:util');
 const { loadSpringCloudConfig } = require('../../../dist');
 
+// Placeholders resolved from env: FIXTURE_ENV_HOST matches fixture.env-host through Spring's name mapping.
+process.env.FIXTURE_ENV_HOST = 'env.example.test';
+delete process.env.FIXTURE_ENV_UNSET;
 const javaEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('SPRING_')));
 process.env.SPRING_CONFIG_IMPORT = 'configserver:';
 
@@ -49,7 +52,7 @@ async function withServer(args, compare) {
   }
 }
 
-const keys = ['pool.size', 'feature.enabled', 'pool.min', 'fixture.app-only', 'fixture.url'];
+const keys = ['pool.size', 'feature.enabled', 'pool.min', 'fixture.app-only', 'fixture.url', 'fixture.env-url', 'fixture.env-fallback'];
 async function compareClients(uri, name, profile, label, configName) {
   const args = ['-cp', classpath, 'fixture.ConfigReader',
     '--spring.config.import=configserver:' + uri, '--spring.application.name=' + name,

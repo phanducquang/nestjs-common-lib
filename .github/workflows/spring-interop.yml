@@ -1,0 +1,30 @@
+name: Spring Cloud Config interop
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/config-client/**'
+      - 'test/fixtures/spring-config/**'
+      - 'scripts/spring-interop.cjs'
+      - '.github/workflows/spring-interop.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: test/fixtures/spring-config/pom.xml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:spring-interop

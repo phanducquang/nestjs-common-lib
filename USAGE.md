@@ -72,7 +72,7 @@ class FinanceController {
 export class AppModule {}
 ```
 
-Trong `main.ts`, khởi tạo ứng dụng với `FastifyAdapter` rồi gọi `installHttpLogging(app)` trước `app.init()` hoặc `app.listen()`.
+Trong `main.ts`, khởi tạo ứng dụng với `FastifyAdapter` rồi gọi `installHttpLogging(app)` trước `app.init()` hoặc `app.listen()`. Lời gọi sau `app.init()` báo lỗi `installHttpLogging(app) must be called before app.init() or app.listen()`. Nếu ứng dụng không gọi hàm này, request HTTP đầu tiên tới controller ghi một cảnh báo `warn` với context `HttpLogLifecycle` và thư viện không ghi access log.
 
 ```ts
 import { NestFactory } from '@nestjs/core';
@@ -104,7 +104,7 @@ Response trả HTTP 200 và header `x-request-id`. Stdout ghi một dòng access
 2026-12-04T09:01:24.082Z  INFO 1 --- [fin-knowledge] [req:05221353-9fd2-4949-9a24-29e6b8055999] HttpLogLifecycle                         : [200][anonymous(-1)][GET /finance/trend-industry][125ms]
 ```
 
-Request tới đường dẫn 404 vẫn có log. Trong ví dụ, `/health` và `/metrics` được loại khỏi access log theo so khớp chính xác nhưng response vẫn có `x-request-id`. Log HTTP chỉ ghi path, bỏ query string, body, headers, nội dung lỗi và stack trace. Giá trị thật trong path vẫn xuất hiện.
+Request tới đường dẫn 404 vẫn có log. Ngữ cảnh request được mở trước Nest middleware và trước hook `onRequest` của plugin Fastify đăng ký trong `main.ts`. Log trong middleware có cùng `requestId`. Request bị middleware hoặc plugin trả response sớm, ví dụ 401 hay 429, vẫn có header `x-request-id` và access log. Trong ví dụ, `/health` và `/metrics` được loại khỏi access log theo so khớp chính xác nhưng response vẫn có `x-request-id`. Log HTTP chỉ ghi path, bỏ query string, body, headers, nội dung lỗi và stack trace. Giá trị thật trong path vẫn xuất hiện.
 
 ### Access log dạng text
 
@@ -167,7 +167,7 @@ export class FinanceController {
 
 `AppLogger.info/warn/error/debug/verbose/fatal` nhận message và fields. `[application.log]` là nhãn sự kiện cho bản ghi do ứng dụng gọi qua các phương thức này. Trong JSON, nhãn nằm ở `event: "application.log"`, nội dung nằm ở `msg` và các trường nghiệp vụ xuất hiện cùng cấp. Khi ghi trong request HTTP, access log và log ứng dụng dùng cùng `requestId`. `TraceContextService.getRequestId()` hữu ích khi cần chuyển ID sang một HTTP call khác. Ngoài ngữ cảnh request, hàm trả `undefined`. Worker hoặc job chỉ cần đăng ký `LoggingModule` và inject `AppLogger`.
 
-Khi cần đặt tên sự kiện riêng, gọi `logger.emit('error', 'finance.trend.failed', { message: 'Failed to load industry trend', err })`. Text hiển thị `[finance.trend.failed]` và JSON ghi `event: "finance.trend.failed"`.
+Khi cần đặt tên sự kiện riêng, gọi `logger.emit('error', 'finance.trend.failed', { message: 'Failed to load industry trend', err })`. Text hiển thị `[finance.trend.failed]` kèm nội dung message và JSON ghi `event: "finance.trend.failed"`. Với sự kiện tùy chỉnh, JSON giữ `message` là trường dữ liệu như các field khác và không tạo `msg`. Truy vấn log cần đọc `msg` cho `application.log` và `message` cho sự kiện tùy chỉnh. Dùng `logger.error(message, fields)` nếu cần nội dung ở `msg`.
 
 Nếu gateway tin cậy chủ động gắn `x-request-id`, đặt `trustIncomingRequestId: true` để giữ ID từ gateway. Thư viện chấp nhận 1–128 ký tự ASCII gồm chữ cái, chữ số hoặc `_.:-`. Với ID thiếu hoặc sai định dạng, thư viện tạo ID mới.
 
@@ -477,7 +477,7 @@ LoggingModule.forRoot({
 });
 ```
 
-Các trường bật và có giá trị xuất hiện dưới `req` trong log ứng dụng và access log. Text thêm phần dữ liệu này sau dòng access log compact. `remoteAddress` là IP của socket kết nối trực tiếp. `clientIp` lấy từ adapter theo cấu hình tin cậy proxy của ứng dụng. Trên Fastify, dùng `trustProxy` phù hợp với proxy đang triển khai. Trên Express, cấu hình tương ứng là `trust proxy`. Với ví dụ trên, Pino xóa `req.clientIp` ở cả JSON lẫn text. Có thể bỏ `clientIp: true` nếu chỉ cần ghi socket peer.
+Các trường bật và có giá trị xuất hiện dưới `req` trong log ứng dụng và access log. Text thêm phần dữ liệu này sau dòng access log compact. `remoteAddress` là IP của socket kết nối trực tiếp. `clientIp` lấy từ adapter theo cấu hình tin cậy proxy của ứng dụng. Trên Fastify, dùng `trustProxy` phù hợp với proxy đang triển khai. Trên Express, cấu hình tương ứng là `trust proxy`. Trên Fastify, request bị Nest middleware hoặc plugin trả response trước khi Fastify chạy hook của thư viện không có `clientIp`. Các trường còn lại vẫn được ghi. Với ví dụ trên, Pino xóa `req.clientIp` ở cả JSON lẫn text. Có thể bỏ `clientIp: true` nếu chỉ cần ghi socket peer.
 
 #### Bật query theo cấu hình lúc khởi động
 
@@ -515,7 +515,7 @@ const logging = LoggingModule.forRootAsync({
 });
 ```
 
-Đăng ký `logging` trong `AppModule.imports`. Ví dụ dùng một snapshot riêng cho ứng dụng với `defaults` và `overrides` rỗng để giá trị và các placeholder đến từ cấu hình remote. Nếu ứng dụng đã nạp snapshot tương đương, dùng `forSnapshot(snapshot)` và tái sử dụng module cho mọi consumer. Với snapshot đã trộn defaults hoặc overrides, chỉ bật khi xác định được nguồn remote của giá trị và các placeholder mà nó dùng. Nếu loader chỉ trả cấu hình hợp nhất hoặc env, giữ `queryString: false`. Cần khởi động lại service sau khi thay đổi giá trị trên Config Server. Lỗi tải cấu hình bắt buộc tiếp tục theo thiết lập startup của module.
+Đăng ký `logging` trong `AppModule.imports`. Ví dụ dùng một snapshot riêng cho ứng dụng với `defaults` và `overrides` rỗng để giá trị đến từ cấu hình remote. Placeholder không có key tương ứng trong cấu hình sẽ lấy giá trị từ biến môi trường. Nếu không muốn env quyết định toggle, đặt giá trị trực tiếp thay vì dùng placeholder. Nếu ứng dụng đã nạp snapshot tương đương, dùng `forSnapshot(snapshot)` và tái sử dụng module cho mọi consumer. Với snapshot đã trộn defaults hoặc overrides, chỉ bật khi xác định được nguồn remote của giá trị và các placeholder mà nó dùng. Nếu loader chỉ trả cấu hình hợp nhất hoặc env, giữ `queryString: false`. Cần khởi động lại service sau khi thay đổi giá trị trên Config Server. Lỗi tải cấu hình bắt buộc tiếp tục theo thiết lập startup của module.
 
 ### Thêm exception vào access log
 
@@ -611,7 +611,9 @@ export class AppModule {}
 
 `get(key)` trả giá trị hoặc `undefined`. `require(key)` báo lỗi nếu thiếu. Dữ liệu remote giữ kiểu JSON, ví dụ `config.get('database.port')` trả số `5432`. Key phân biệt đúng tên, ví dụ `database.host` và `DATABASE_HOST` là hai key riêng. Env trả chuỗi.
 
-Client tải profile `default` trước rồi tải profile hoạt động nếu cần. Thứ tự ưu tiên từ cao xuống thấp là `overrides` local, cấu hình remote theo profile hoạt động, remote mặc định, rồi `defaults` local. Nếu cả hai phản hồi có `version` và hai giá trị khác nhau, client dừng startup với mã `response`, kể cả trong chế độ `optional`. Placeholder dạng `${database.port:5432}` được xử lý khi đọc. Khởi động lại process để tải snapshot mới.
+Client tải profile `default` trước rồi tải profile hoạt động nếu cần. Thứ tự ưu tiên từ cao xuống thấp là `overrides` local, cấu hình remote theo profile hoạt động, remote mặc định, rồi `defaults` local. Nếu cả hai phản hồi có `version` và hai giá trị khác nhau, client tải lại cả hai pha theo thiết lập `retry` trong giới hạn `deadlineMs`. Khi hết lượt thử, client dừng startup với mã `response` và `reason: 'version-mismatch'`, kể cả trong chế độ `optional`. Không bật `retry` thì client dừng ngay ở lần lệch đầu tiên. Khởi động lại process để tải snapshot mới.
+
+Placeholder dạng `${database.port:5432}` được xử lý khi đọc, theo thứ tự giống Spring. Client tìm key trong snapshot trước, rồi biến môi trường. Tên biến môi trường được thử theo đúng tên, sau đó theo tên chữ hoa với `.` và `-` đổi thành `_`, ví dụ `${db.host}` đọc `DB_HOST` và `${db.max-size}` đọc `DB_MAX_SIZE` hoặc `DB_MAXSIZE`. Giá trị sau dấu `:` chỉ dùng khi không nguồn nào có key. Snapshot giữ env tại thời điểm tải, nên thay đổi `process.env` sau đó không ảnh hưởng giá trị đọc. Tránh đặt tên placeholder trùng biến hệ thống: `${path:api}` nhận giá trị của `PATH`, giống service Java đọc cùng cấu hình. Placeholder không phân giải được làm `get()` và `require()` báo lỗi `placeholder` với `reason: 'unresolved'` và `key` là tên placeholder.
 
 ### Chạy local bằng env hoặc cấu hình dự phòng
 
@@ -664,7 +666,19 @@ Nếu server truy cập được, `database.host` từ remote được ưu tiên
 
 Khi tùy chọn kết nối lấy từ một provider local, dùng `SpringCloudConfigModule.forRootAsync({ imports, inject, useFactory })` để chọn URI, secret hoặc thiết lập retry. Nạp biến `SPRING_CONFIG_IMPORT` trước khi đăng ký module bằng `forRoot()` hoặc `forRootAsync()`.
 
-Dùng `onDiagnostic` để nhận mã lỗi khi tải hoặc kiểm tra phản hồi từ Config Server. Client tiếp tục xử lý retry hoặc fallback theo cấu hình kể cả khi callback ném lỗi hoặc trả Promise bị reject.
+Dùng `onDiagnostic` để nhận mã lỗi khi tải hoặc kiểm tra phản hồi từ Config Server. Sự kiện có thêm `reason` khi client biết nguyên nhân cụ thể, ví dụ `version-mismatch` hoặc `invalid-json`. Client tiếp tục xử lý retry hoặc fallback theo cấu hình kể cả khi callback ném lỗi hoặc trả Promise bị reject.
+
+`SpringCloudConfigError` giữ `code` như trước và có thêm `reason` ổn định, không chứa secret. Message có dạng `Spring Cloud Config: options [insecure-transport]`. Lỗi `missing-key` và `placeholder` có thêm `key`.
+
+| `reason` với mã `options` | Nguyên nhân |
+| --- | --- |
+| `missing-name`, `invalid-name` | Thiếu tên ứng dụng khi bật tải remote, hoặc tên chứa ký tự không hợp lệ |
+| `invalid-profile`, `invalid-label` | Profile hoặc label rỗng, là `.`/`..`, hoặc chứa ký tự không hợp lệ |
+| `invalid-enabled`, `invalid-import` | `SPRING_CLOUD_CONFIG_ENABLED` khác `true`/`false`, hoặc `SPRING_CONFIG_IMPORT` không phải một `configserver:` |
+| `invalid-uri`, `uri-credentials` | URI không phải HTTP(S) hợp lệ, hoặc chứa username/password |
+| `header-conflict`, `invalid-header` | Header trùng header thư viện đặt (không phân biệt hoa thường, gồm `Accept`, `Authorization` khi có Basic Auth, `X-Config-Token`), hoặc header sai cú pháp |
+| `invalid-credentials`, `insecure-transport` | Basic Auth thiếu thành phần, hoặc gửi credential qua `http:` tới host không phải loopback |
+| `invalid-timeout`, `invalid-deadline`, `invalid-retry` | Giá trị thời gian hoặc retry ngoài khoảng cho phép |
 
 ### Cấp cấu hình cho logging qua DI
 
