@@ -151,7 +151,7 @@ test('preserves Spring source precedence, profiles and immutable typed values', 
       }]);
     } else {
       reply(res, [
-        { 'pool.size': 12, 'feature.enabled': false, empty: '', 'db.url': 'https://${DB_HOST}/${path:api}', object: { flag: true } },
+        { 'pool.size': 12, 'feature.enabled': false, empty: '', 'db.url': 'https://${DB_HOST}/${fixture.unset-path:api}', object: { flag: true } },
         { 'pool.size': 4, 'feature.enabled': true, 'pool.min': 0, 'hosts[0]': 'one', 'low': null },
         { 'low': 9, cyclic: '${cyclic}', expression: '${outer:${inner}}' },
       ], { label: 'feature/foo', state: 'loaded' });
@@ -481,4 +481,95 @@ test('query toggle factory uses a remote-only snapshot and fails closed for othe
     if (originalValue === undefined) delete process.env[key];
     else process.env[key] = originalValue;
   }
+});
+
+test('placeholders fall back to env like Spring, after configuration and before defaults', async t => {
+  const names = ['REVIEW_SECRET', 'REVIEW_DB_HOST', 'REVIEW_POOL_MAXSIZE', 'REVIEW_SHADOWED', 'REVIEW_UNSET'];
+  const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  Object.assign(process.env, {
+    REVIEW_SECRET: 's3cret', REVIEW_DB_HOST: 'db.prod', REVIEW_POOL_MAXSIZE: '30', REVIEW_SHADOWED: 'from-env',
+  });
+  delete process.env.REVIEW_UNSET;
+  const server = await serve(t, (req, res) => reply(res, [{
+    password: '${REVIEW_SECRET}',
+    url: 'jdbc://${review.db-host:localhost}/app',
+    size: '${review.pool.max-size:5}',
+    fallback: '${REVIEW_UNSET:local}',
+    'review.shadowed': 'from-config',
+    shadowed: '${review.shadowed}',
+    missing: '${REVIEW_UNSET}',
+  }]));
+  const snapshot = await loadSpringCloudConfig(optionsFor(server, { requiredKeys: ['password', 'url'] }));
+  assert.equal(snapshot.require('password'), 's3cret');
+  assert.equal(snapshot.require('url'), 'jdbc://db.prod/app');
+  assert.equal(snapshot.require('size'), '30');
+  assert.equal(snapshot.require('fallback'), 'local');
+  assert.equal(snapshot.require('shadowed'), 'from-config');
+  assert.throws(() => snapshot.get('missing'), error =>
+    hasCode('placeholder')(error) && error.reason === 'unresolved' && error.key === 'REVIEW_UNSET');
+  process.env.REVIEW_SECRET = 'changed';
+  assert.equal(snapshot.require('password'), 's3cret');
+  assert.throws(() => snapshot.require('absent.key'), error => hasCode('missing-key')(error) && error.key === 'absent.key');
+});
+
+test('option failures keep the options code and name a secret-free reason', () => {
+  const cases = [
+    [{ headers: { Accept: 'application/json' } }, {}, 'header-conflict'],
+    [{ uris: 'http://config.example.test', headers: { authorization: 'Bearer top-secret' } }, {}, 'insecure-transport'],
+    [{ uris: 'https://user:top-secret@config.example.test' }, {}, 'uri-credentials'],
+    [{ username: 'user' }, {}, 'invalid-credentials'],
+    [{ profiles: 'dev/remote' }, {}, 'invalid-profile'],
+    [{ timeoutMs: 0 }, {}, 'invalid-timeout'],
+    [{ retry: { maxAttempts: 0 } }, {}, 'invalid-retry'],
+    [{}, { SPRING_CLOUD_CONFIG_ENABLED: 'yes' }, 'invalid-enabled'],
+    [{}, { SPRING_CONFIG_IMPORT: 'file:test' }, 'invalid-import'],
+  ];
+  for (const [options, env, reason] of cases) {
+    assert.throws(() => normalizeOptions({ name: 'nest', ...options }, env), error => {
+      assert.equal(error.code, 'options');
+      assert.equal(error.reason, reason);
+      assert.ok(error.message.includes(reason));
+      assert.doesNotMatch(error.message, /top-secret/);
+      return true;
+    });
+  }
+  assert.throws(() => normalizeOptions({}, {}), error => error.code === 'options' && error.reason === 'missing-name');
+});
+
+test('mixed revisions are reloaded within the retry budget and never become a local fallback', async t => {
+  let pairs = 0;
+  let settleAfter = 2;
+  const server = await serve(t, (req, res) => {
+    if (req.url.endsWith('/default')) {
+      pairs++;
+      reply(res, [{ base: 'r' + pairs }], { version: 'r' + pairs });
+    } else {
+      reply(res, [{ selected: 'active' }], { version: pairs >= settleAfter ? 'r' + pairs : 'r' + (pairs + 1) });
+    }
+  });
+  const diagnostics = [];
+  const options = optionsFor(server, {
+    profiles: 'prod', optional: true, retry: { maxAttempts: 3, initialDelayMs: 0 }, onDiagnostic: event => diagnostics.push(event),
+  });
+  const snapshot = await loadSpringCloudConfig(options);
+  assert.equal(snapshot.metadata().version, 'r2');
+  assert.equal(snapshot.require('base'), 'r2');
+  assert.deepEqual(diagnostics.map(event => [event.code, event.reason]), [['response', 'version-mismatch']]);
+
+  pairs = 0;
+  settleAfter = Infinity;
+  await assert.rejects(loadSpringCloudConfig(options), error => hasCode('response')(error) && error.reason === 'version-mismatch');
+  assert.equal(pairs, 3);
+
+  pairs = 0;
+  await assert.rejects(
+    loadSpringCloudConfig({ ...options, deadlineMs: 150, retry: { maxAttempts: 1000, initialDelayMs: 20, maxDelayMs: 20 } }),
+    error => hasCode('response')(error) && error.reason === 'version-mismatch',
+  );
 });

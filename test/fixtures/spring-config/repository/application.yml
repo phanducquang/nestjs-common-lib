@@ -6,3 +6,5 @@ feature:
 fixture:
   host: example.test
   url: https://${fixture.host}/api
+  env-url: https://${fixture.env-host:fallback.test}/api
+  env-fallback: ${FIXTURE_ENV_UNSET:fallback.test}

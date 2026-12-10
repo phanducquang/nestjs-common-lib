@@ -379,3 +379,89 @@ for (const platform of ['express','fastify']) test(platform + ': regex exclusion
     }
   } finally { await app.close(); }
 });
+
+for (const platform of ['express', 'fastify']) test(`${platform}: Nest middleware and early responses run inside the request context`, { timeout: 10000 }, async () => {
+  const records = [];
+  let logger;
+  class Api { ok() { return { ok: true }; } created() { return { ok: true }; } }
+  Controller()(Api);
+  route(Api, 'ok', Get('ok'));
+  route(Api, 'created', Post('ok'));
+  class App {
+    configure(consumer) {
+      consumer.apply((req, res, next) => {
+        logger.info('middleware');
+        if ((req.originalUrl ?? req.url).startsWith('/denied')) {
+          res.statusCode = 401;
+          res.end('denied');
+          return;
+        }
+        next();
+      }).forRoutes('*path');
+    }
+  }
+  Module({ controllers: [Api], imports: [LoggingModule.forRoot({
+    serviceName: 'test', format: 'json', destination: { write: line => records.push(JSON.parse(line)) },
+  })] })(App);
+  const app = await createApp(App, platform);
+  try {
+    logger = app.get(AppLogger);
+    if (platform === 'fastify') {
+      // A plugin hook registered in main.ts, such as a rate limiter, that answers before routing.
+      app.getHttpAdapter().getInstance().addHook('onRequest', (req, reply, done) => {
+        if (req.url === '/limited') reply.code(429).send('limited');
+        else done();
+      });
+    }
+    installHttpLogging(app);
+    await app.listen(0, '127.0.0.1');
+    const base = `http://127.0.0.1:${app.getHttpServer().address().port}`;
+    const paths = [['/ok', 'GET', 200], ['/ok', 'POST', 201], ['/denied', 'GET', 401]];
+    if (platform === 'fastify') paths.push(['/limited', 'GET', 429]);
+    for (const [path, method, status] of paths) {
+      const response = await fetch(base + path, {
+        method, headers: { 'content-type': 'application/json', connection: 'close' },
+        ...(method === 'POST' && { body: '{"a":1}' }), signal: AbortSignal.timeout(3000),
+      });
+      assert.equal(response.status, status);
+      const id = response.headers.get('x-request-id');
+      assert.ok(id, `${method} ${path} has x-request-id`);
+      await response.text();
+      const end = await waitForRecord(records, r => r.requestId === id && r.event === 'http.request.completed');
+      assert.equal(end.statusCode, status);
+      const events = records.filter(r => r.requestId === id);
+      assert.equal(events.filter(r => r.event === 'http.request.started').length, 1);
+      if (path !== '/limited') assert.equal(events.filter(r => r.msg === 'middleware').length, 1);
+    }
+    assert.equal(records.filter(r => r.msg === 'middleware' && !r.requestId).length, 0);
+  } finally {
+    await app.close();
+  }
+});
+
+for (const platform of ['express', 'fastify']) test(`${platform}: a late or missing installHttpLogging is reported`, { timeout: 10000 }, async () => {
+  const records = [];
+  class Api { ok() { return { ok: true }; } }
+  Controller()(Api);
+  route(Api, 'ok', Get('ok'));
+  class App {}
+  Module({ controllers: [Api], imports: [LoggingModule.forRoot({
+    serviceName: 'test', format: 'json', destination: { write: line => records.push(JSON.parse(line)) },
+  })] })(App);
+  const app = await createApp(App, platform);
+  try {
+    await app.init();
+    assert.throws(() => installHttpLogging(app), /before app\.init\(\) or app\.listen\(\)/);
+    await app.listen(0, '127.0.0.1');
+    const base = `http://127.0.0.1:${app.getHttpServer().address().port}`;
+    for (let index = 0; index < 2; index++) {
+      const response = await fetch(base + '/ok', { headers: { connection: 'close' }, signal: AbortSignal.timeout(3000) });
+      assert.equal(response.status, 200);
+      await response.text();
+    }
+    assert.deepEqual(records.map(r => [r.level, r.context]), [[40, 'HttpLogLifecycle']]);
+    assert.match(records[0].msg, /installHttpLogging\(app\)/);
+  } finally {
+    await app.close();
+  }
+});

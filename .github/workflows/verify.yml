@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, fix/nest-logger-buffer-flush]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read

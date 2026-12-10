@@ -34,6 +34,13 @@ export function openHttpContext(context: RequestContext, metadata: Record<string
   });
 }
 
+/** Replace metadata read before the adapter request was available, keeping custom bindings. */
+export function refreshHttpMetadata(context: RequestContext, metadata: Record<string, unknown> | undefined): void {
+  const state = requestStates.get(context);
+  if (!metadata || !state?.ownsMetadata || state.closed) return;
+  state.metadata = Object.keys(metadata).length ? metadata : undefined;
+}
+
 export function closeHttpContext(context: RequestContext): RequestLogState | undefined {
   const state = requestStates.get(context);
   requestStates.set(context, { closed: true, ownsMetadata: state?.ownsMetadata });
