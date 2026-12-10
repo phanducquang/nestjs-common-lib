@@ -1,6 +1,6 @@
-import { Injectable, type LoggerService } from '@nestjs/common';
+import { Inject, Injectable, Optional, type LoggerService } from '@nestjs/common';
 import { AppLogger } from './logger';
-import type { LogLevel } from './options';
+import { copyLogFields, LOGGING_OPTIONS, type LoggingOptions, type LogLevel } from './options';
 import { errorWithStack } from './pino-writer';
 
 function looksLikeStack(value: string): boolean {
@@ -14,7 +14,10 @@ function looksLikeStack(value: string): boolean {
  */
 @Injectable()
 export class NestLoggerAdapter implements LoggerService {
-  constructor(private readonly logger: AppLogger) {}
+  constructor(
+    private readonly logger: AppLogger,
+    @Optional() @Inject(LOGGING_OPTIONS) private readonly options?: LoggingOptions,
+  ) {}
 
   log(message: unknown, ...optionalParams: unknown[]): void { this.write('info', message, optionalParams); }
   warn(message: unknown, ...optionalParams: unknown[]): void { this.write('warn', message, optionalParams); }
@@ -24,10 +27,24 @@ export class NestLoggerAdapter implements LoggerService {
   fatal(message: unknown, ...optionalParams: unknown[]): void { this.write('fatal', message, optionalParams); }
 
   private write(level: LogLevel, message: unknown, args: unknown[]): void {
+    const isError = level === 'error' || level === 'fatal';
+    const [textArg, contextArg] = args;
+    if (this.options?.legacyObjectFirst && args.length === 2 && typeof textArg === 'string' &&
+      typeof contextArg === 'string' && (!isError || (!looksLikeStack(textArg) && !looksLikeStack(contextArg))) &&
+      message && typeof message === 'object') {
+      const prototype = Object.getPrototypeOf(message);
+      if (prototype === Object.prototype || prototype === null) {
+        this.logger.emit(level, 'application.log', {
+          ...copyLogFields(message as Record<string, unknown>, true),
+          message: textArg,
+          context: contextArg,
+        });
+        return;
+      }
+    }
     const params = [...args];
     const fields: Record<string, unknown> = {};
     const last = params.at(-1);
-    const isError = level === 'error' || level === 'fatal';
     let stack: string | undefined;
     if (typeof last === 'string' && (!isError || !looksLikeStack(last))) {
       fields.context = params.pop();

@@ -3,7 +3,10 @@ export { AppLogger, type ContextLogger } from './logger';
 export { NestLoggerAdapter } from './nest-logger.adapter';
 export { TraceContextService, type RequestContext } from './context';
 export { HttpLogLifecycle, installHttpLogging } from './http-lifecycle';
-export type { LoggingOptions, LoggingAsyncOptions, LogPrincipal, LogRecord, LogLevel } from './options';
+export type {
+  LoggingOptions, LoggingAsyncOptions, LogPrincipal, LogRecord, LogLevel,
+  RequestMetadataOptions, HttpExceptionLoggingOptions,
+} from './options';
 
 export { loadSpringCloudConfig } from './config-client/client';
 export { SpringCloudConfigError, type ConfigErrorCode, type ConfigProperties, type ConfigValue } from './config-client/environment';

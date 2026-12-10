@@ -4,7 +4,7 @@
 
 | Feature | What it provides | Usage |
 | --- | --- | --- |
-| **Logging** | Pino-powered HTTP and application logs, request IDs, and text or JSON output. The examples use Fastify. Express is also supported. | [Logging guide](USAGE.md#2-ghi-log-http-tự-động) |
+| **Logging** | Pino-powered HTTP and application logs with request IDs and text or JSON output. Optional request bindings, HTTP metadata, and exception details enrich individual records. The examples use Fastify. Express is also supported. | [Logging guide](USAGE.md#2-ghi-log-http-tự-động) |
 | **Configuration** | Spring Cloud Config Client for services that share a Config Server. Set `SPRING_CONFIG_IMPORT` to load remote configuration at startup. | [Configuration guide](USAGE.md#3-đọc-cấu-hình-từ-spring-cloud-config-server) |
 | **Blockchain addresses** | Local address validation for Bitcoin mainnet, EVM networks, Solana, and TRON. Use standalone functions or an injectable NestJS service. | [Blockchain address guide](USAGE.md#4-nhận-diện-địa-chỉ-blockchain) |
 

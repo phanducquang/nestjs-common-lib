@@ -1,7 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { LOGGING_OPTIONS, LoggingOptions, LogRecord, normalizeBindings } from './options';
-import { TraceContextService } from './context';
+import { readRequestState, RequestContext, TraceContextService } from './context';
 import { createLoggingBackend } from './pino-writer';
+
+export const emitHttpLog = Symbol('emitHttpLog');
+
 @Injectable()
 export class AppLogger {
   private readonly backend: ReturnType<typeof createLoggingBackend>;
@@ -12,22 +15,50 @@ export class AppLogger {
     this.bindings = normalizeBindings(options.bindings);
   }
 
-  emit(level: LogRecord['level'], event: string, fields: Record<string, unknown> = {}, requestId = this.context.getRequestId()): void {
+  emit(level: LogRecord['level'], event: string, fields: Record<string, unknown> = {}, ...requestId: [requestId?: string]): void {
+    if (!this.backend.isLevelEnabled(level)) return;
+    const ctx = requestId.length ? undefined : this.context.get();
+    const state = readRequestState(ctx);
+    this.write(level, event, fields, requestId.length ? requestId[0] : ctx?.requestId, state);
+  }
+
+  [emitHttpLog](
+    level: LogRecord['level'],
+    event: 'http.request.started' | 'http.request.completed',
+    fields: Record<string, unknown>,
+    ctx: RequestContext,
+    state: ReturnType<typeof readRequestState>,
+  ): void {
+    if (!this.backend.isLevelEnabled(level)) return;
+    const bindings = this.options.includeRequestBindingsInAccessLog ? state?.bindings : undefined;
+    const accessKeys = [
+      ...Object.keys(bindings ?? {}),
+      ...(state?.metadata ? ['req'] : []),
+      ...(fields.err ? ['err'] : []),
+    ];
+    this.write(level, event, fields, ctx.requestId, state && { ...state, bindings }, accessKeys);
+  }
+
+  private write(level: LogRecord['level'], event: string, fields: Record<string, unknown>, requestId: string | undefined,
+    state: ReturnType<typeof readRequestState>, accessKeys?: readonly string[]): void {
     try {
-      if (!this.backend.isLevelEnabled(level)) return;
       const record: Record<string, unknown> = {
-        ...this.bindings, ...fields, event, timestamp: new Date().toISOString(), service: this.options.serviceName, requestId,
+        ...this.bindings, ...state?.bindings, ...fields, event, timestamp: new Date().toISOString(), service: this.options.serviceName, requestId,
       };
+      if (state?.ownsMetadata) {
+        if (state.metadata) record.req = state.metadata;
+        else delete record.req;
+      }
       // Pino owns the wire keys for the level and message.
       delete record.level;
       delete record.msg;
       const { message } = record;
       if (event === 'application.log' && typeof message === 'string') {
         delete record.message;
-        this.backend[level](record, message);
+        this.backend.write(level, record, message, accessKeys);
         return;
       }
-      this.backend[level](record);
+      this.backend.write(level, record, undefined, accessKeys);
     } catch { /* Logging failure must not replace business response. */ }
   }
   /** A class-bound facade; the shared logger and request context are never mutated. */

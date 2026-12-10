@@ -1,5 +1,9 @@
 # Kế hoạch NestJS Common Lib
 
+## Logging Migration Parity (0.3.0)
+
+Xem [LOGGING-MIGRATION-PARITY-PLAN.md](docs/LOGGING-MIGRATION-PARITY-PLAN.md) để xem thiết kế và tiêu chí nghiệm thu. Bản 0.3.0 triển khai request-scoped bindings, HTTP metadata cho JSON và text, chế độ object-first, policy exception và cấu hình query lúc khởi động.
+
 ## Kế hoạch Logging Enhancement
 
 Xem [LOGGING-ENHANCEMENT-PLAN.md](docs/LOGGING-ENHANCEMENT-PLAN.md) — mở rộng logging tương thích NestJS Logger; không refactor hiệu năng.

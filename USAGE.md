@@ -8,6 +8,8 @@ Package `@internal/nestjs-common-lib` cung cấp các module dùng chung cho d�
 | Đọc access log dạng text, kèm danh tính khi có | [Access log dạng text](#access-log-dạng-text) |
 | Gửi log JSON từng dòng cho hệ thống thu thập log | [Ghi log định dạng JSON](#ghi-log-định-dạng-json) |
 | Đối chiếu log trong controller hoặc service với request HTTP | [Log ứng dụng và request ID](#log-ứng-dụng-và-request-id) |
+| Gắn caller sau khi xác thực và dùng lại trong mọi log của request | [Gắn thông tin theo request](#gắn-thông-tin-theo-request) |
+| Thêm method, path hoặc IP vào log | [Ghi thông tin HTTP](#ghi-thông-tin-http) |
 | Ghi lỗi kèm exception và stack trace | [Ghi exception bằng AppLogger](#ghi-exception-bằng-applogger) |
 | Lọc theo mức log và che trường nhạy cảm trong JSON hoặc text | [Lọc và che dữ liệu bằng Pino](#lọc-và-che-dữ-liệu-bằng-pino) |
 | Chọn nơi nhận log đã định dạng | [Đích xuất tùy chỉnh](#đích-xuất-tùy-chỉnh) |
@@ -29,7 +31,7 @@ npm pack --pack-destination /tmp
 Sau đó chạy trong repo ứng dụng. Dùng đúng tên file mà `npm pack` in ra nếu phiên bản đã thay đổi.
 
 ```sh
-npm install /tmp/internal-nestjs-common-lib-0.2.1.tgz
+npm install /tmp/internal-nestjs-common-lib-0.3.0.tgz
 ```
 
 Nếu package đã có trên npm registry của tổ chức, cấu hình npm dùng registry đó rồi chạy `npm install @internal/nestjs-common-lib`.
@@ -341,7 +343,7 @@ Thêm `logging` vào `AppModule.imports` và giữ bootstrap Fastify như ví d�
 
 ### Thay thế nestjs-pino
 
-Khi dùng 0.2.0, có thể giữ `Logger` từ `@nestjs/common` trong các service. Bỏ `LoggerModule` của nestjs-pino khỏi module, đăng ký `LoggingModule` và một hook HTTP duy nhất. Cấu hình dưới đây dùng JSON ở production và text có màu ở development, bỏ HTTP access log cho /health và /fw/* nhưng vẫn tạo request ID và ghi được log nghiệp vụ.
+Có thể giữ `Logger` từ `@nestjs/common` trong các service. Bỏ `LoggerModule` của nestjs-pino khỏi module, đăng ký `LoggingModule` và một hook HTTP duy nhất. Cấu hình dưới đây dùng JSON ở production và text có màu ở development, bỏ HTTP access log cho /health và /fw/* nhưng vẫn tạo request ID và ghi được log nghiệp vụ.
 
 ```ts
 import { Module } from '@nestjs/common';
@@ -406,7 +408,7 @@ Khi test bằng Fastify `inject()` hoặc chỉ gọi `await app.init()` thay v�
 
 Hoặc inject `AppLogger` và gọi `appLogger.withContext(FinanceService.name)` một lần khi khởi tạo service. Facade không thay đổi context của singleton. JSON có trường context; Text dùng tên class thay nhãn logger của application log. HTTP Text vẫn dùng loggerName. Logger không có context giữ fallback loggerName cũ.
 
-`verbose()` tương ứng Pino trace (level 10) nên cần `level: 'trace'` để ghi. `fatal()` tương ứng level 60, không dừng process. Với Nest adapter, object message vào data, extra params vào params, Error vào err. Chuỗi cuối theo quy ước context của Nest; dùng `logger.error(message, stack, context)` nếu cần chỉ định stack rõ ràng. Adapter không hỗ trợ API riêng PinoLogger/InjectPinoLogger/assign hoặc runtime setLogLevels. Không giữ schema req/res/responseTime hay formatter pino-pretty cũ; cập nhật truy vấn dashboard nếu cần. Timestamp vẫn ISO UTC, không tự thêm request metadata ngoài requestId.
+`verbose()` tương ứng Pino trace (level 10) nên cần `level: 'trace'` để ghi. `fatal()` tương ứng level 60, không dừng process. Với Nest adapter, object message vào data, extra params vào params, Error vào err. Chuỗi cuối theo quy ước context của Nest; dùng `logger.error(message, stack, context)` nếu cần chỉ định stack rõ ràng. Dùng `TraceContextService.assign()` để gắn field theo request. Bật `legacyObjectFirst: true` nếu có các lời gọi như `new Logger("KafkaConsumer").log({ kafka }, "Heartbeat")`. JSON có `msg: "Heartbeat"`, `context: "KafkaConsumer"` và `kafka` ở cấp gốc. Khi dùng logger static, truyền đủ object, message và context, ví dụ `Logger.warn({ statusCode: 429 }, "Rate limit exceeded", "RateLimiter")`. Dạng hai đối số `Logger.log(object, context)` tiếp tục ghi object vào `data`. Truyền stack bằng chữ ký `logger.error(message, stack, context)` như trên.
 
 Global bindings có trong JSON và phần metadata của application Text, không nối vào access Text. Các key level, msg, message, timestamp, service, requestId, event, context, err và HTTP lifecycle được bỏ qua trong bindings. Redaction áp dụng trước formatter. Chỉ bật colorize khi muốn terminal có ANSI; JSON không được thêm màu. Không cấu hình cùng lúc custom destination và splitErrorStream.
 
@@ -428,8 +430,113 @@ Global bindings có trong JSON và phần metadata của application Text, khôn
 | `splitErrorStream` | `false`. Khi bật, ERROR/FATAL ghi stderr, TRACE–WARN ghi stdout; không kết hợp với `destination` |
 | `bindings` | `{}`. Metadata tĩnh cho JSON và application text; field theo từng event ưu tiên, key hệ thống được bảo vệ |
 | `destination` | Mặc định ghi stdout. Đích tùy chỉnh nhận chuỗi JSON hoặc text đã định dạng |
+| `requestMetadata` | Mặc định tắt. Bật từng trường `method`, `path`, `remoteAddress`, `clientIp` hoặc `queryString` trong `req` |
+| `includeRequestBindingsInAccessLog` | `false`. Đặt `true` để đưa field từ `assign()` vào access log |
+| `legacyObjectFirst` | `false`. Bật để đưa fields của bộ ba object, message, context lên cấp gốc |
+| `exceptionLogging` | Mặc định tắt. Bật `enabled` để thêm `err` vào access log kết thúc. `minStatusCode` mặc định 500 và `includeStack` mặc định `false` |
 
 HTTP 4xx, request chậm và client ngắt kết nối ghi `warn`. HTTP 5xx đã hoàn tất ghi `error`. Text hiển thị `[ABORTED]` nếu client ngắt trước khi gửi headers. Nếu đã gửi headers, dòng log giữ status thực và thêm `[aborted]`. Với SSE, log kết thúc xuất hiện khi stream đóng hoặc client ngắt.
+
+### Gắn thông tin theo request
+
+Sau khi guard xác thực, inject `TraceContextService` và gắn một định danh nghiệp vụ như `caller`. Controller, service và logger dùng chung ngữ cảnh trong chuỗi xử lý bất đồng bộ của request.
+
+```ts
+import { Injectable } from '@nestjs/common';
+import { AppLogger, TraceContextService } from '@internal/nestjs-common-lib';
+
+@Injectable()
+export class FinanceService {
+  constructor(
+    private readonly trace: TraceContextService,
+    private readonly appLogger: AppLogger,
+  ) {}
+
+  load(verifiedCaller: string) {
+    this.trace.assign({ caller: verifiedCaller });
+    this.appLogger.info('Loading industry trend', { sector: 'banking' });
+  }
+}
+```
+
+Gọi `assign()` trước log cần bổ sung field. Các lần gọi sau có thể ghi đè field đã gắn. Giá trị `null` được giữ, `undefined` bị bỏ qua. `getBindings()` trả bản sao nông. Hãy coi object lồng nhau đã gắn là dữ liệu chỉ đọc. Log ngoài request hoặc sau khi response đã đóng có tập bindings rỗng. Truyền request ID tường minh vào `AppLogger.emit()` chỉ dùng ID đã truyền. Để có cả `caller` trong access log kết thúc, bật `includeRequestBindingsInAccessLog: true`.
+
+```text
+2026-12-10T09:02:24.140Z  INFO 1234 --- [fin-knowledge] [req:req-42] HttpLogLifecycle                         : [200][anonymous(-1)][GET /finance/trend][18ms] {"caller":"portfolio-api"}
+```
+
+### Ghi thông tin HTTP
+
+Dùng khi log trong service cần biết đường dẫn hoặc IP của request. Thêm vào `LoggingModule.forRoot()` trên Fastify.
+
+```ts
+LoggingModule.forRoot({
+  serviceName: 'fin-knowledge',
+  requestMetadata: { method: true, path: true, remoteAddress: true, clientIp: true },
+  redact: { paths: ['req.clientIp'], remove: true },
+});
+```
+
+Các trường bật và có giá trị xuất hiện dưới `req` trong log ứng dụng và access log. Text thêm phần dữ liệu này sau dòng access log compact. `remoteAddress` là IP của socket kết nối trực tiếp. `clientIp` lấy từ adapter theo cấu hình tin cậy proxy của ứng dụng. Trên Fastify, dùng `trustProxy` phù hợp với proxy đang triển khai. Trên Express, cấu hình tương ứng là `trust proxy`. Với ví dụ trên, Pino xóa `req.clientIp` ở cả JSON lẫn text. Có thể bỏ `clientIp: true` nếu chỉ cần ghi socket peer.
+
+#### Bật query theo cấu hình lúc khởi động
+
+Query mặc định tắt. Khi cần chẩn đoán, đặt `queryString: true` cùng `queryAllowlist: ['page', 'size']`. Với `GET /finance/trend?page=2&token=secret`, chỉ có `req.query.page` với giá trị chuỗi `"2"`. Key lặp có giá trị mảng. Giá trị không thuộc allowlist và các key nhạy cảm như `token` bị bỏ qua. Query lỗi mã hóa, vượt 32 cặp, vượt 8 giá trị cho một key được phép hoặc vượt giới hạn byte sẽ bị bỏ toàn bộ. `maxQueryLength` mặc định 2048 byte và áp dụng riêng cho đầu vào và JSON đầu ra, có thể đặt từ 1 đến 8192. Path hiển thị trong access log luôn bỏ query. Khi ghi message tự dựng, dùng path đã bỏ query.
+
+Ví dụ factory dưới đây đọc `logging.http.query-string.enabled` từ snapshot cấu hình lúc khởi động và lấy allowlist cố định của ứng dụng.
+
+```ts
+import {
+  LoggingModule, SpringCloudConfigModule, SpringCloudConfigService,
+} from '@internal/nestjs-common-lib';
+
+const remote = SpringCloudConfigModule.forRoot();
+const queryKey = 'logging.http.query-string.enabled';
+
+const logging = LoggingModule.forRootAsync({
+  imports: [remote],
+  inject: [SpringCloudConfigService],
+  useFactory: (config: SpringCloudConfigService) => {
+    let queryString = false;
+    try {
+      if (config.metadata().status === 'remote') {
+        const value = config.get(queryKey);
+        queryString = value === true ||
+          (typeof value === 'string' && value.trim().toLowerCase() === 'true');
+      }
+    } catch {
+      // Giữ query tắt nếu snapshot không đọc được giá trị này.
+    }
+    return {
+      serviceName: 'fin-knowledge',
+      requestMetadata: { queryString, queryAllowlist: ['page', 'size'] },
+    };
+  },
+});
+```
+
+Đăng ký `logging` trong `AppModule.imports`. Ví dụ dùng một snapshot riêng cho ứng dụng với `defaults` và `overrides` rỗng để giá trị và các placeholder đến từ cấu hình remote. Nếu ứng dụng đã nạp snapshot tương đương, dùng `forSnapshot(snapshot)` và tái sử dụng module cho mọi consumer. Với snapshot đã trộn defaults hoặc overrides, chỉ bật khi xác định được nguồn remote của giá trị và các placeholder mà nó dùng. Nếu loader chỉ trả cấu hình hợp nhất hoặc env, giữ `queryString: false`. Cần khởi động lại service sau khi thay đổi giá trị trên Config Server. Lỗi tải cấu hình bắt buộc tiếp tục theo thiết lập startup của module.
+
+### Thêm exception vào access log
+
+Dùng khi cần thấy loại lỗi HTTP ngay trong access log kết thúc. Thêm tùy chọn dưới đây vào `LoggingModule.forRoot()`.
+
+```ts
+exceptionLogging: { enabled: true, minStatusCode: 500, includeStack: false },
+```
+
+Khi handler ném lỗi và response thực tế là 500, access log có `err` gồm loại lỗi và message chung theo status. Đặt `minStatusCode` từ 400 đến 599 để chọn ngưỡng. Bật `includeStack` để ghi các frame của lỗi và tối đa hai cấp nguyên nhân. Pino có thể che từng trường qua `err.stack` và `err.cause.stack`. Text in stack bên dưới dòng access log.
+
+Interceptor ghi nhận lỗi đi qua handler hoặc pipe. Để ghi nhận cả lỗi guard, thêm lời gọi sau trong exception filter hiện có của ứng dụng, trước lệnh gửi response. Inject `HttpLogLifecycle` vào filter qua DI, hoặc lấy instance bằng `app.get(HttpLogLifecycle)` khi tạo filter ở bootstrap.
+
+```ts
+// Bên trong catch(exception, host) của filter đang dùng
+const request = host.switchToHttp().getRequest();
+this.httpLogLifecycle.recordException(request, exception);
+// Tiếp tục xử lý và gửi response theo logic của filter.
+```
+
+Thư viện dùng exception được ghi nhận đầu tiên và thêm vào tối đa một access log kết thúc. Nếu filter cũng tự ghi lỗi, điều chỉnh phần log của filter để tránh lặp thông tin. Các lỗi parser hoặc routing chỉ có `err` nếu ứng dụng đã ghi nhận một exception cho request đó trước khi gửi response.
 
 ## 3. Đọc cấu hình từ Spring Cloud Config Server
 
