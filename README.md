@@ -1,6 +1,6 @@
 # NestJS Common Lib
 
-`@internal/nestjs-common-lib` provides reusable modules for NestJS 11 applications on Node.js 22 or later. Register the modules your application needs.
+`@internal/nestjs-common-lib` provides reusable modules for NestJS 11 applications on Node.js 22.12.0 or later. Register the modules your application needs.
 
 | Feature | What it provides | Usage |
 | --- | --- | --- |

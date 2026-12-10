@@ -45,6 +45,41 @@ test('adapter preserves levels, class context, structured objects, params and st
   assert.equal(records.at(-1).context, undefined);
 });
 
+test('explicit stacks share the err.stack redaction path and preserve the original error', () => {
+  const error = Object.assign(new TypeError('outer', { cause: new Error('inner') }), { code: 'FAILED' });
+  error.stack = 'TypeError: outer\n    at originalFrame';
+  const stack = 'TypeError: outer\n    at suppliedFrame';
+
+  for (const format of ['json', 'text']) {
+    for (const redact of [undefined, { paths: ['err.stack'], remove: true }]) {
+      const lines = [];
+      const logger = new AppLogger({ serviceName: 'fixture', format, redact,
+        destination: { write: line => lines.push(line) } }, new TraceContextService());
+      const adapter = new NestLoggerAdapter(logger);
+      adapter.error(error, stack, 'Service');
+      adapter.error('operation failed', error, stack, 'Service');
+      adapter.error('operation failed', stack, 'Service');
+      assert.equal(lines.length, 3);
+      for (const line of lines) {
+        assert.doesNotMatch(line, /originalFrame/);
+        if (redact) assert.doesNotMatch(line, /suppliedFrame/);
+        else assert.equal(line.match(/suppliedFrame/g)?.length, 1);
+      }
+      if (format === 'json') {
+        for (const line of lines.slice(0, 2)) {
+          const record = JSON.parse(line);
+          assert.equal(record.err.type, 'TypeError');
+          assert.equal(record.err.code, 'FAILED');
+          assert.equal(record.err.cause.message, 'inner');
+          assert.equal(record.err.stack, redact ? undefined : stack);
+          assert.equal(Object.hasOwn(record, 'stack'), false);
+        }
+      }
+    }
+  }
+  assert.equal(error.stack, 'TypeError: outer\n    at originalFrame');
+});
+
 test('text uses bound class context and preserves configured HTTP logger name', () => {
   const lines = [];
   const logger = new AppLogger({ serviceName: 'fixture', format: 'text', loggerName: 'Access',

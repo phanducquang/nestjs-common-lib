@@ -81,6 +81,11 @@ class ConfigLoader {
   ): SpringCloudConfigSnapshot {
     const cancellation = this.cancellation();
     if (cancellation) throw cancellation;
+    if (active.version && base?.version && active.version !== base.version) {
+      const failure = new SpringCloudConfigError('response');
+      this.report(failure, profiles, label);
+      throw failure;
+    }
     return createSnapshot(this.options, {
       status: 'remote', name: this.name, profiles, label: active.label ?? label,
       version: active.version, state: active.state,
@@ -164,10 +169,11 @@ class ConfigLoader {
 
   private report(failure: SpringCloudConfigError, profiles: string[], label?: string): void {
     try {
-      this.options.onDiagnostic?.({
+      const result = this.options.onDiagnostic?.({
         code: failure.code, status: failure.status, name: this.name, profiles: [...profiles], label,
         elapsedMs: Math.round(performance.now() - this.started),
       });
+      void Promise.resolve(result).catch(() => {});
     } catch {
       // Diagnostics must not affect startup.
     }

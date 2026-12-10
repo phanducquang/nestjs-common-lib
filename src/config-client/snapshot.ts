@@ -20,10 +20,11 @@ export function createEnvView(): SpringCloudConfigSnapshot {
   const info: SpringCloudConfigMetadata = Object.freeze({
     status: 'disabled', profiles: Object.freeze([]),
   });
+  const get = (key: string) => Object.hasOwn(process.env, key) ? process.env[key] : undefined;
   return Object.freeze({
-    get: (key: string) => process.env[key],
+    get,
     require(key: string) {
-      const value = process.env[key];
+      const value = get(key);
       if (value === undefined) throw new SpringCloudConfigError('missing-key');
       return value;
     },

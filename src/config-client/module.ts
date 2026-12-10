@@ -2,7 +2,7 @@ import { Module, type DynamicModule, type FactoryProvider, type ModuleMetadata, 
 import { loadSpringCloudConfig } from './client';
 import { hasConfigImport, type SpringCloudConfigOptions } from './options';
 import { SpringCloudConfigService } from './service';
-import type { SpringCloudConfigSnapshot } from './snapshot';
+import { createEnvView, type SpringCloudConfigSnapshot } from './snapshot';
 
 export interface SpringCloudConfigAsyncOptions extends Pick<ModuleMetadata, 'imports'> {
   inject?: FactoryProvider['inject'];
@@ -16,6 +16,8 @@ export class SpringCloudConfigModule {
   }
 
   static forRootAsync(options: SpringCloudConfigAsyncOptions): DynamicModule {
+    if (!hasConfigImport()) return this.forSnapshot(createEnvView());
+
     return this.register({
       provide: SpringCloudConfigService,
       inject: options.inject,

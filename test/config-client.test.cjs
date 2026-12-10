@@ -185,6 +185,64 @@ test('preserves Spring source precedence, profiles and immutable typed values', 
   });
 });
 
+test('env-only registration skips remote dependencies and only reads actual env keys', async t => {
+  const previousImport = process.env.SPRING_CONFIG_IMPORT;
+  const previousConstructor = process.env.constructor;
+  t.after(() => {
+    process.env.SPRING_CONFIG_IMPORT = previousImport;
+    if (typeof previousConstructor === 'string') process.env.constructor = previousConstructor;
+    else delete process.env.constructor;
+  });
+
+  const remoteToken = Symbol('remote dependency');
+  let providerCalls = 0;
+  class RemoteOptions {}
+  Module({ providers: [{ provide: remoteToken, useFactory() { providerCalls++; } }], exports: [remoteToken] })(RemoteOptions);
+  delete process.env.constructor;
+
+  for (const importValue of [undefined, '  ']) {
+    if (importValue === undefined) delete process.env.SPRING_CONFIG_IMPORT;
+    else process.env.SPRING_CONFIG_IMPORT = importValue;
+    const module = SpringCloudConfigModule.forRootAsync({
+      imports: [RemoteOptions],
+      inject: [remoteToken, Symbol('missing remote dependency')],
+      useFactory() { assert.fail('remote factory was invoked'); },
+    });
+    const app = await NestFactory.createApplicationContext(module, { logger: false, abortOnError: false });
+    try {
+      const config = app.get(SpringCloudConfigService);
+      assert.equal(config.get('constructor'), undefined);
+      assert.throws(() => config.require('constructor'), hasCode('missing-key'));
+      process.env.constructor = '';
+      assert.equal(config.require('constructor'), '');
+      delete process.env.constructor;
+    } finally {
+      await app.close();
+    }
+  }
+  assert.equal(providerCalls, 0);
+});
+
+test('rejects mixed revisions when both profile phases have versions', async t => {
+  let activeVersion = 'revision-b';
+  const server = await serve(t, (req, res) => {
+    if (req.url.endsWith('/default')) reply(res, [{ base: 'a', selected: 'base' }], { version: 'revision-a' });
+    else reply(res, [{ selected: 'active' }], { version: activeVersion });
+  });
+  const diagnostics = [];
+  const options = optionsFor(server, { profiles: 'prod', optional: true, onDiagnostic: event => diagnostics.push(event) });
+  await assert.rejects(loadSpringCloudConfig(options), hasCode('response'));
+  assert.deepEqual(diagnostics.map(event => event.code), ['response']);
+
+  for (const version of ['revision-a', undefined]) {
+    activeVersion = version;
+    const snapshot = await loadSpringCloudConfig(options);
+    assert.equal(snapshot.require('base'), 'a');
+    assert.equal(snapshot.require('selected'), 'active');
+    assert.equal(snapshot.metadata().version, version);
+  }
+});
+
 test('restarts both profile phases after a missing label and visits replicas in order', async t => {
   const down = await serve(t, (_req, res) => { res.statusCode = 404; res.end(); });
   const working = await serve(t, (req, res) => {
@@ -269,6 +327,27 @@ test('deadlines cover response streams and cancellation interrupts backoff', asy
     onDiagnostic: () => setImmediate(() => controller.abort(new Error('private reason'))),
   })), hasCode('aborted'));
   assert.equal(down.requests.length, 1);
+});
+
+test('diagnostic callback failures leave optional fallback intact', async t => {
+  const server = await serve(t, (_req, res) => { res.statusCode = 503; res.end(); });
+  let calls = 0;
+  for (const callback of [
+    () => { throw new Error('synchronous diagnostic'); },
+    async () => {
+      await new Promise(setImmediate);
+      throw new Error('asynchronous diagnostic');
+    },
+  ]) {
+    const snapshot = await loadSpringCloudConfig(optionsFor(server, {
+      optional: true, defaults: { port: 3000 },
+      onDiagnostic() { calls++; return callback(); },
+    }));
+    assert.equal(snapshot.metadata().status, 'local-only');
+    assert.equal(snapshot.require('port'), 3000);
+    await new Promise(setImmediate);
+  }
+  assert.equal(calls, 2);
 });
 
 test('empty response, disabled mode, and a validator that rejects configuration', async t => {

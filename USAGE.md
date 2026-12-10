@@ -1,6 +1,6 @@
 # Hướng dẫn sử dụng NestJS Common Lib
 
-Package `@internal/nestjs-common-lib` cung cấp các module dùng chung cho dự án NestJS 11 trên Node.js 22 trở lên. Ví dụ HTTP dùng Fastify. Module logging cũng hỗ trợ Express.
+Package `@internal/nestjs-common-lib` cung cấp các module dùng chung cho dự án NestJS 11 trên Node.js 22.12.0 trở lên. Ví dụ HTTP dùng Fastify. Module logging cũng hỗ trợ Express.
 
 | Nhu cầu | Ví dụ áp dụng |
 | --- | --- |
@@ -29,7 +29,7 @@ npm pack --pack-destination /tmp
 Sau đó chạy trong repo ứng dụng. Dùng đúng tên file mà `npm pack` in ra nếu phiên bản đã thay đổi.
 
 ```sh
-npm install /tmp/internal-nestjs-common-lib-0.2.0.tgz
+npm install /tmp/internal-nestjs-common-lib-0.2.1.tgz
 ```
 
 Nếu package đã có trên npm registry của tổ chức, cấu hình npm dùng registry đó rồi chạy `npm install @internal/nestjs-common-lib`.
@@ -250,6 +250,8 @@ Gọi endpoint mẫu sau khi thêm log nghiệp vụ. Nếu lời gọi `AppLogg
 
 Với `format: 'text'`, Pino che dữ liệu trước khi formatter dựng dòng log. Với `principal.name` được che bằng giá trị mặc định, ô danh tính có thể hiện `[\u{5b}Redacted\u{5d}(42)]` do formatter thoát dấu ngoặc nằm trong giá trị. Nếu chọn `remove: true` để xóa tên hoặc ID, ô danh tính hiển thị `anonymous(-1)`. Chọn các đường dẫn cần che dựa trên cấu trúc bản ghi của service. [Pino redaction](https://github.com/pinojs/pino/blob/main/docs/redaction.md)
 
+Khi dùng `NestLoggerAdapter`, stack truyền qua `logger.error(error, stack, context)` được ghi ở `err.stack`. Dùng `redact: { paths: ['err.stack'], remove: true }` để loại stack này khỏi cả JSON và text. Thêm `err.cause.stack` nếu cần loại cả stack của lỗi nguyên nhân.
+
 Trong JSON, `level` là số (`10` trace, `20` debug, `30` info, `40` warn, `50` error, `60` fatal), `msg` chứa nội dung log ứng dụng và `timestamp` giữ dạng ISO. [Pino API](https://github.com/pinojs/pino/blob/main/docs/api.md)
 
 ### Đích xuất tùy chỉnh
@@ -463,7 +465,7 @@ Thứ tự ưu tiên là option `name` trong `SpringCloudConfigModule.forRoot({ 
 
 | Cấu hình import | Hành vi |
 | --- | --- |
-| Thiếu hoặc rỗng `SPRING_CONFIG_IMPORT` | Ứng dụng dùng cơ chế env hiện có. `SpringCloudConfigService` đọc trực tiếp `process.env[key]` nếu được gọi. Module bỏ qua HTTP, async options factory và validation remote |
+| Thiếu hoặc rỗng `SPRING_CONFIG_IMPORT` | `SpringCloudConfigService` đọc giá trị env hiện tại theo đúng tên biến. Module bỏ qua HTTP, async options factory, dependency khai báo cho factory và validation remote |
 | `configserver:https://…` | Tải lúc startup. App dừng nếu remote không khả dụng hoặc cấu hình không hợp lệ |
 | `optional:configserver:https://…` | Có thể dùng `defaults` và `overrides` khi remote không khả dụng hoặc thiếu label. Lỗi xác thực, chứng thư TLS, response sai cấu trúc và thiếu key bắt buộc vẫn dừng startup |
 | `configserver:` | Lấy URI từ option `uris` hoặc `SPRING_CLOUD_CONFIG_URI`. Mặc định là `http://localhost:8888` |
@@ -502,7 +504,7 @@ export class AppModule {}
 
 `get(key)` trả giá trị hoặc `undefined`. `require(key)` báo lỗi nếu thiếu. Dữ liệu remote giữ kiểu JSON, ví dụ `config.get('database.port')` trả số `5432`. Key phân biệt đúng tên, ví dụ `database.host` và `DATABASE_HOST` là hai key riêng. Env trả chuỗi.
 
-Client tải profile `default` trước rồi tải profile hoạt động nếu cần. Thứ tự ưu tiên từ cao xuống thấp là `overrides` local, cấu hình remote theo profile hoạt động, remote mặc định, rồi `defaults` local. Placeholder dạng `${database.port:5432}` được xử lý khi đọc. Khởi động lại process để tải snapshot mới.
+Client tải profile `default` trước rồi tải profile hoạt động nếu cần. Thứ tự ưu tiên từ cao xuống thấp là `overrides` local, cấu hình remote theo profile hoạt động, remote mặc định, rồi `defaults` local. Nếu cả hai phản hồi có `version` và hai giá trị khác nhau, client dừng startup với mã `response`, kể cả trong chế độ `optional`. Placeholder dạng `${database.port:5432}` được xử lý khi đọc. Khởi động lại process để tải snapshot mới.
 
 ### Chạy local bằng env hoặc cấu hình dự phòng
 
@@ -553,7 +555,9 @@ Nếu server truy cập được, `database.host` từ remote được ưu tiên
 | Ghi đè danh sách profile | Đặt `SPRING_CLOUD_CONFIG_PROFILE=prod,postgres` để ưu tiên hơn `SPRING_PROFILES_ACTIVE` |
 | Thử lại khi gặp lỗi tạm thời | Đặt `retry: true` hoặc truyền object như ví dụ trên. Mặc định timeout mỗi request là 5 giây, với ngân sách 30 giây cho cả lần tải |
 
-Khi tùy chọn kết nối lấy từ một provider local, dùng `SpringCloudConfigModule.forRootAsync({ imports, inject, useFactory })` để chọn URI, secret hoặc thiết lập retry. Nạp biến `SPRING_CONFIG_IMPORT` trước khi tạo ứng dụng để module gọi factory.
+Khi tùy chọn kết nối lấy từ một provider local, dùng `SpringCloudConfigModule.forRootAsync({ imports, inject, useFactory })` để chọn URI, secret hoặc thiết lập retry. Nạp biến `SPRING_CONFIG_IMPORT` trước khi đăng ký module bằng `forRoot()` hoặc `forRootAsync()`.
+
+Dùng `onDiagnostic` để nhận mã lỗi khi tải hoặc kiểm tra phản hồi từ Config Server. Client tiếp tục xử lý retry hoặc fallback theo cấu hình kể cả khi callback ném lỗi hoặc trả Promise bị reject.
 
 ### Cấp cấu hình cho logging qua DI
 

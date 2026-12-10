@@ -1,6 +1,7 @@
 import { Injectable, type LoggerService } from '@nestjs/common';
 import { AppLogger } from './logger';
 import type { LogLevel } from './options';
+import { errorWithStack } from './pino-writer';
 
 function looksLikeStack(value: string): boolean {
   return /(?:^|\r?\n)\s*at\s+\S/.test(value) || /\r?\n/.test(value);
@@ -38,22 +39,20 @@ export class NestLoggerAdapter implements LoggerService {
     // Nest Logger.error(message) can pass an undefined stack placeholder.
     if (isError && params.at(-1) === undefined) params.pop();
     let text: string | undefined;
+    let error: Error | undefined;
     if (message instanceof Error) {
-      fields.err = message;
+      error = message;
       text = message.message;
     } else if (typeof message === 'string') {
       text = message;
     } else {
       fields.data = message;
     }
-    if (stack !== undefined) {
-      // Retain the original Error and its cause if one was supplied.
-      if (fields.err) fields.stack = stack;
-      else fields.err = { type: 'Error', message: text ?? 'Error', stack };
-    }
     // Preserve an Error passed as a secondary argument.
     const errorIndex = params.findIndex(value => value instanceof Error);
-    if (!fields.err && errorIndex >= 0) fields.err = params.splice(errorIndex, 1)[0];
+    if (!error && errorIndex >= 0) error = params.splice(errorIndex, 1)[0] as Error;
+    if (error) fields.err = stack === undefined ? error : { [errorWithStack]: error, stack };
+    else if (stack !== undefined) fields.err = { type: 'Error', message: text ?? 'Error', stack };
     if (params.length) fields.params = params;
     this.logger.emit(level, 'application.log', { ...fields, ...(text !== undefined && { message: text }) });
   }

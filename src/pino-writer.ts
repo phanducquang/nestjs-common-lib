@@ -11,6 +11,22 @@ const textLevels: Readonly<Partial<Record<number, LogRecord['level']>>> = {
   60: 'fatal',
 };
 
+export const errorWithStack = Symbol('errorWithStack');
+
+type ErrorWithStack = {
+  [errorWithStack]: Error;
+  stack: string;
+};
+
+function serializeError(error: Error | ErrorWithStack) {
+  if (error && typeof error === 'object' && errorWithStack in error) {
+    const serialized = stdSerializers.errWithCause(error[errorWithStack]);
+    serialized.stack = error.stack;
+    return serialized;
+  }
+  return stdSerializers.errWithCause(error);
+}
+
 export function createLoggingBackend(options: LoggingOptions): pino.Logger {
   if (options.splitErrorStream && options.destination) {
     throw new Error('splitErrorStream cannot be combined with destination');
@@ -35,7 +51,7 @@ export function createLoggingBackend(options: LoggingOptions): pino.Logger {
   return pino({
     level: options.level ?? 'debug',
     redact: options.redact,
-    serializers: { err: stdSerializers.errWithCause },
+    serializers: { err: serializeError },
     base: null,
     timestamp: false,
   }, output);
