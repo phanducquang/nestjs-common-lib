@@ -28,7 +28,15 @@ function extractErrorStacks(error: unknown, stacks: string[], cause = false): un
   return details;
 }
 
-export function formatTextLog(record: LogRecord, loggerName: string, colorize = false): string {
+function formatAttributes(attributes: Record<string, unknown>): string {
+  const stacks: string[] = [];
+  if ('err' in attributes) attributes.err = extractErrorStacks(attributes.err, stacks);
+  const stackText = stacks.length ? '\n' + stacks.join('\n') : '';
+  const details = Object.keys(attributes).length ? ` ${escapeText(JSON.stringify(attributes))}` : '';
+  return details + stackText;
+}
+
+export function formatTextLog(record: LogRecord, loggerName: string, colorize = false, accessKeys?: readonly string[]): string {
   const { timestamp, level, service, requestId, event, context, ...fields } = record;
   const plainLabel = escapeText(level.toUpperCase()).padStart(5);
   const label = colorize ? `\u001b[${levelColors[level]}m${plainLabel}\u001b[0m` : plainLabel;
@@ -36,6 +44,9 @@ export function formatTextLog(record: LogRecord, loggerName: string, colorize = 
   const isHttp = event === 'http.request.started' || event === 'http.request.completed';
   const source = escapeText(!isHttp && typeof context === 'string' && context.trim() ? context : loggerName).padEnd(40);
   const prefix = `${timestamp} ${label} ${process.pid} --- [${escapeText(service)}] [${requestLabel}] ${source} : `;
+  const attributesForAccess = () => accessKeys?.length ? formatAttributes(Object.fromEntries(
+    accessKeys.filter(key => Object.hasOwn(fields, key)).map(key => [key, fields[key]]),
+  )) : '';
 
   if (event === 'http.request.completed') {
     const { statusCode, outcome, durationMs, method, path, principal } = fields;
@@ -47,18 +58,14 @@ export function formatTextLog(record: LogRecord, loggerName: string, colorize = 
       : 'anonymous(-1)';
     const duration = typeof durationMs === 'number' ? `${Math.round(durationMs)}ms` : '-';
     const suffix = aborted && statusCode !== undefined ? '[aborted]' : '';
-    return `${prefix}[${escapeText(status)}][${user}][${escapeText(method)} ${escapeText(path)}][${duration}]${suffix}`;
+    return `${prefix}[${escapeText(status)}][${user}][${escapeText(method)} ${escapeText(path)}][${duration}]${suffix}${attributesForAccess()}`;
   }
 
   if (event === 'http.request.started') {
-    return `${prefix}[${event}][${escapeText(fields.method)} ${escapeText(fields.path)}]`;
+    return `${prefix}[${event}][${escapeText(fields.method)} ${escapeText(fields.path)}]${attributesForAccess()}`;
   }
 
   const { message, ...attributes } = fields;
-  const stacks: string[] = [];
-  if ('err' in attributes) attributes.err = extractErrorStacks(attributes.err, stacks);
-  const stackText = stacks.length ? '\n' + stacks.join('\n') : '';
   const text = message === undefined ? '' : ` ${escapeText(message)}`;
-  const details = Object.keys(attributes).length ? ` ${escapeText(JSON.stringify(attributes))}` : '';
-  return `${prefix}[${escapeText(event)}]${text}${details}${stackText}`;
+  return `${prefix}[${escapeText(event)}]${text}${formatAttributes(attributes)}`;
 }

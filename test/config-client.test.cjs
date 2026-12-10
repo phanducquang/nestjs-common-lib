@@ -415,3 +415,70 @@ test('Nest async providers and logging share config, and an optional app listens
   Module({ imports: [SpringCloudConfigModule.forRoot(optionsFor(unavailable))] })(RequiredApp);
   await assert.rejects(NestFactory.create(RequiredApp, { logger: false, abortOnError: false }), hasCode('unavailable', 503));
 });
+
+test('query toggle factory uses a remote-only snapshot and fails closed for other inputs', async t => {
+  const key = 'logging.http.query-string.enabled';
+  let source;
+  let unavailable = false;
+  const server = await serve(t, (_req, res) => {
+    if (unavailable) { res.writeHead(503).end(); return; }
+    reply(res, [source]);
+  });
+
+  // Same application-owned policy as the usage guide. Mixed snapshots require
+  // separate provenance for the toggle and its placeholder dependencies.
+  function queryEnabled(config, remoteOnly) {
+    if (!remoteOnly) return false;
+    try {
+      if (config.metadata().status !== 'remote') return false;
+      const value = config.get(key);
+      return value === true || (typeof value === 'string' && value.trim().toLowerCase() === 'true');
+    } catch { return false; }
+  }
+
+  for (const [value, expected] of [[true, true], [' TRUE ', true], [false, false], ['1', false], [undefined, false],
+    ['${query.from-local}', false]]) {
+    source = { [key]: value };
+    assert.equal(queryEnabled(await loadSpringCloudConfig(optionsFor(server)), true), expected);
+  }
+  source = {};
+  const withDefault = await loadSpringCloudConfig(optionsFor(server, { defaults: { [key]: true } }));
+  assert.equal(withDefault.get(key), true);
+  assert.equal(queryEnabled(withDefault, false), false);
+  source = { [key]: false };
+  const withOverride = await loadSpringCloudConfig(optionsFor(server, { overrides: { [key]: true } }));
+  assert.equal(withOverride.get(key), true);
+  assert.equal(queryEnabled(withOverride, false), false);
+
+  source = { [key]: true };
+  const remote = SpringCloudConfigModule.forRoot(optionsFor(server));
+  class App {}
+  Module({ imports: [LoggingModule.forRootAsync({
+    imports: [remote], inject: [SpringCloudConfigService],
+    useFactory: config => {
+      assert.equal(queryEnabled(config, true), true);
+      return { serviceName: 'fixture', requestMetadata: { queryString: queryEnabled(config, true), queryAllowlist: ['page'] } };
+    },
+  })] })(App);
+  const app = await NestFactory.createApplicationContext(App, { logger: false, abortOnError: false });
+  await app.close();
+
+  unavailable = true;
+  const localOnly = await loadSpringCloudConfig(optionsFor(server, { optional: true }));
+  assert.equal(localOnly.metadata().status, 'local-only');
+  assert.equal(queryEnabled(localOnly, true), false);
+
+  const originalImport = process.env.SPRING_CONFIG_IMPORT;
+  const originalValue = process.env[key];
+  delete process.env.SPRING_CONFIG_IMPORT;
+  process.env[key] = 'true';
+  try {
+    const disabled = await loadSpringCloudConfig(optionsFor(server));
+    assert.equal(disabled.get(key), 'true');
+    assert.equal(queryEnabled(disabled, true), false);
+  } finally {
+    process.env.SPRING_CONFIG_IMPORT = originalImport;
+    if (originalValue === undefined) delete process.env[key];
+    else process.env[key] = originalValue;
+  }
+});

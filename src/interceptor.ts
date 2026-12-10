@@ -14,7 +14,9 @@ export class HttpLogInterceptor implements NestInterceptor {
     ctx.controller = execution.getClass().name;
     ctx.handler = execution.getHandler().name;
     return new Observable(subscriber => this.context.run(ctx, () => defer(() => next.handle()).pipe(catchError((error: unknown) => {
-      ctx.errorType = error instanceof Error ? error.name : 'UnknownError';
+      try { ctx.errorType = error instanceof Error ? error.name : 'UnknownError'; }
+      catch { ctx.errorType = 'UnknownError'; }
+      this.lifecycle.recordException(req, error);
       return throwError(() => error);
     })).subscribe(subscriber)));
   }

@@ -2,17 +2,36 @@ import { Inject, Injectable, INestApplication } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { performance } from 'node:perf_hooks';
-import { LOGGING_OPTIONS, LoggingOptions, LogPrincipal, isExcludedPath } from './options';
-import { RequestContext, TraceContextService } from './context';
-import { AppLogger } from './logger';
+import { DEFAULT_EXCEPTION_STATUS, LOGGING_OPTIONS, LoggingOptions, LogPrincipal, isExcludedPath } from './options';
+import {
+  captureRequestException, closeHttpContext, openHttpContext, readRequestState, RequestContext, TraceContextService,
+} from './context';
+import { AppLogger, emitHttpLog } from './logger';
+import { captureException, projectHttpException } from './http-exception';
+import { createRequestMetadataReader } from './request-metadata';
 
 type Next = () => void;
 @Injectable()
 export class HttpLogLifecycle {
   private installed = false;
   private readonly requests = new WeakMap<IncomingMessage, RequestContext>();
-  constructor(@Inject(LOGGING_OPTIONS) private readonly options: LoggingOptions, private readonly context: TraceContextService, private readonly logger: AppLogger) {}
+  private readonly readMetadata: ReturnType<typeof createRequestMetadataReader>;
+  constructor(@Inject(LOGGING_OPTIONS) private readonly options: LoggingOptions, private readonly context: TraceContextService, private readonly logger: AppLogger) {
+    this.readMetadata = createRequestMetadataReader(options.requestMetadata);
+  }
   lookup(req: IncomingMessage): RequestContext | undefined { return this.requests.get(req); }
+
+  /** Capture an exception before an application filter sends the response. */
+  recordException(request: unknown, error: unknown): void {
+    const policy = this.options.exceptionLogging;
+    if (!policy?.enabled || !this.options.logRequestEnd || !request || typeof request !== 'object') return;
+    try {
+      const raw = request as IncomingMessage & { raw?: IncomingMessage };
+      const ctx = this.requests.get(raw) ?? this.requests.get(raw.raw as IncomingMessage);
+      if (!ctx || ctx.excluded) return;
+      captureRequestException(ctx, () => captureException(error, policy.includeStack === true));
+    } catch { /* HTTP error logging must not interfere with exception filters. */ }
+  }
   install(app: INestApplication): void {
     if (this.installed) return;
     const adapter = app.getHttpAdapter();
@@ -39,12 +58,17 @@ export class HttpLogLifecycle {
     const incoming = req.headers['x-request-id'];
     const requestId = this.options.trustIncomingRequestId && typeof incoming === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(incoming) ? incoming : randomUUID();
     // Strip query string (may contain credentials); do not decode path.
-    const path = (req.url ?? '/').split('?')[0];
+    const url = req.url ?? '/';
+    const queryStart = url.indexOf('?');
+    const path = queryStart < 0 ? url : url.slice(0, queryStart);
     const ctx: RequestContext = {requestId, method: req.method ?? 'UNKNOWN', path, startedAt: performance.now(), excluded: isExcludedPath(path, this.options.excludePaths ?? [])};
     this.requests.set(req, ctx);
+    openHttpContext(ctx, this.readMetadata?.(req, adapterRequest, path, url, queryStart));
     setId(requestId);
     const fields = {method: ctx.method, path: ctx.path};
-    if (!ctx.excluded && this.options.logRequestStart) this.logger.emit('info', 'http.request.started', fields, requestId);
+    if (!ctx.excluded && this.options.logRequestStart) {
+      this.logger[emitHttpLog]('info', 'http.request.started', fields, ctx, readRequestState(ctx));
+    }
     let completed = false;
     const finish = () => terminal(false);
     const close = () => terminal(!res.writableFinished);
@@ -54,6 +78,7 @@ export class HttpLogLifecycle {
       res.removeListener('finish', finish);
       res.removeListener('close', close);
       this.requests.delete(req);
+      const state = closeHttpContext(ctx);
       if (ctx.excluded || !this.options.logRequestEnd) return;
       const statusCode = res.headersSent ? res.statusCode : undefined;
       const elapsedMs = performance.now() - ctx.startedAt;
@@ -62,7 +87,11 @@ export class HttpLogLifecycle {
       const outcome = aborted ? 'aborted' : statusCode === undefined ? 'unknown' : statusCode >= 500 ? 'server_error' : statusCode >= 400 ? 'client_error' : 'success';
       const level = outcome === 'server_error' ? 'error' : aborted || slow || outcome === 'client_error' ? 'warn' : 'info';
       const principal = this.resolvePrincipal(adapterRequest);
-      this.logger.emit(level, 'http.request.completed', {
+      const minStatus = this.options.exceptionLogging?.minStatusCode ?? DEFAULT_EXCEPTION_STATUS;
+      const exception = state?.exception;
+      const err = exception && statusCode !== undefined && statusCode >= minStatus && statusCode <= 599
+        ? projectHttpException(exception, statusCode) : undefined;
+      this.logger[emitHttpLog](level, 'http.request.completed', {
         ...fields,
         statusCode,
         durationMs,
@@ -72,7 +101,8 @@ export class HttpLogLifecycle {
         handler: ctx.handler,
         errorType: ctx.errorType,
         ...(principal && { principal }),
-      }, requestId);
+        ...(err && { err }),
+      }, ctx, state);
     };
     res.once('finish', finish);
     res.once('close', close);
