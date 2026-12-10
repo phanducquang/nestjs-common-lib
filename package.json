@@ -15,7 +15,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "test": "npm run build && node --test test/*.test.cjs",
-    "prepublishOnly": "node scripts/check-publish.cjs && npm run build"
+    "prepublishOnly": "node scripts/check-publish.cjs && npm run build",
+    "test:spring-interop": "node scripts/spring-interop.cjs"
   },
   "peerDependencies": {
     "@nestjs/common": "^11.0.0",

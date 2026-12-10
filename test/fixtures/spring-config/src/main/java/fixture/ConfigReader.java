@@ -21,6 +21,8 @@ public class ConfigReader {
             values.put("pool.min", env.getProperty("pool.min", Integer.class));
             values.put("fixture.app-only", env.getProperty("fixture.app-only"));
             values.put("fixture.url", env.getProperty("fixture.url"));
+            values.put("fixture.env-url", env.getProperty("fixture.env-url"));
+            values.put("fixture.env-fallback", env.getProperty("fixture.env-fallback"));
             System.out.println("FIXTURE_VALUES=" + new ObjectMapper().writeValueAsString(values));
         }
     }

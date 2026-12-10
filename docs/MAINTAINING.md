@@ -10,6 +10,16 @@ npm pack --dry-run
 
 `npm test` builds the package and runs the HTTP integration tests on loopback. The npm package includes the built JavaScript and TypeScript declarations from `dist`.
 
+### Compare with Spring Cloud Config
+
+Run this after changing `src/config-client` or the fixture repository. It needs JDK 17 or later and Maven on `PATH`.
+
+```sh
+npm run test:spring-interop
+```
+
+The script compiles the fixture under `test/fixtures/spring-config`, writes its classpath from the local Maven cache to the ignored `target/classpath.txt`, builds the package and runs `compare.cjs`. The script starts Spring Cloud Config Server 4.3.0 on a native and a Git repository. For each case, it reads the same keys with the Spring client and with `loadSpringCloudConfig()` and asserts equal values, including placeholders resolved from environment variables. The `Spring Cloud Config interop` workflow runs the same command on pull requests that touch these paths.
+
 ## Nexus
 
 Create an npm hosted repository for publishing, an npm proxy for upstream dependencies, and an npm group for installs. Confirm the package scope and both registry URLs before release. [Nexus npm repository documentation](https://help.sonatype.com/en/npm-registry.html)

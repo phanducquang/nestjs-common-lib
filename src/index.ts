@@ -9,7 +9,9 @@ export type {
 } from './options';
 
 export { loadSpringCloudConfig } from './config-client/client';
-export { SpringCloudConfigError, type ConfigErrorCode, type ConfigProperties, type ConfigValue } from './config-client/environment';
+export {
+  SpringCloudConfigError, type SpringCloudConfigErrorDetails, type ConfigErrorCode, type ConfigProperties, type ConfigValue,
+} from './config-client/environment';
 export { SpringCloudConfigModule, type SpringCloudConfigAsyncOptions } from './config-client/module';
 export type { SpringCloudConfigDiagnostic, SpringCloudConfigOptions, SpringCloudConfigRetryOptions } from './config-client/options';
 export { SpringCloudConfigService } from './config-client/service';
