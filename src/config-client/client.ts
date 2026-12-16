@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { SpringCloudConfigError, parseEnvironment, type ConfigEnvironment } from './environment';
 import { hasConfigImport, normalizeOptions, parseList, validSegment, type NormalizedOptions, type SpringCloudConfigOptions } from './options';
-import { createEnvView, createSnapshot, remoteSources, type SpringCloudConfigSnapshot } from './snapshot';
+import { createEnvView, createSnapshot, phaseSources, type SpringCloudConfigSnapshot } from './snapshot';
 
 const DEFAULT_PROFILES = ['default'];
 
@@ -119,11 +119,11 @@ class ConfigLoader {
     return createSnapshot(this.options, {
       status: 'remote', name: this.name, profiles, label: active.label ?? label,
       version: active.version, state: active.state,
-    }, [...remoteSources(active), ...remoteSources(base)]);
+    }, base ? phaseSources(active.propertySources, base.propertySources) : active.propertySources);
   }
 
   private remoteProfiles(environment: ConfigEnvironment): string[] {
-    for (const source of remoteSources(environment)) {
+    for (const { source } of environment.propertySources) {
       // Spring's file backends can flatten a YAML list into indexed property names.
       const indexed = Object.keys(source)
         .map(key => ({ key, match: /^spring\.profiles\.active\[(\d+)\]$/.exec(key) }))

@@ -92,8 +92,8 @@ Khi `SPRING_CONFIG_IMPORT` thiếu hoặc rỗng, client ở trạng thái `disa
 1. Kiểm tra `SPRING_CONFIG_IMPORT` trước khi chuẩn hóa bootstrap. Khi bật remote, tải theo hai pha cho mỗi ứng viên label. Đầu tiên GET `/config/fin-knowledge/default/release-2026`. Nếu profiles được khai báo ở local, dùng danh sách đó. Nếu chưa có, xét `spring.profiles.active` ở nguồn thắng của pha default, gồm CSV, mảng chuỗi hoặc các key phẳng có chỉ số. Nếu tập hiệu lực khác `default`, tải `/config/fin-knowledge/prod,postgres/release-2026`. Chỉ pha đầu quyết định profiles. Profile groups, include và relaxed binding đầy đủ dành cho giai đoạn sau.
 2. Dùng URL builder giữ path prefix, encode từng thành phần, giữ dấu phẩy giữa các profile. Với slash trong Git label, dùng quy ước Spring `(_)` (ví dụ `feature/foo` thành `feature(_)foo`). Kiểm tra tên và segment tránh rỗng, `.`, `..` hay ký tự điều khiển. Chọn `Accept: application/json` để nhận giá trị thông thường; định dạng vendor có origin metadata nằm ngoài MVP. [Java loader và cách dựng path](https://github.com/spring-cloud/spring-cloud-config/blob/main/spring-cloud-config-client/src/main/java/org/springframework/cloud/config/client/ConfigServerConfigDataLoader.java)
 3. Validate response là object, có `name`, `profiles` và `propertySources` dạng mảng các `{name, source}`. `label/version/state` có thể null hoặc thiếu. Chấp nhận field mở rộng. Nhận giá trị JSON đúng kiểu qua exact key, kể cả key có dấu chấm hoặc `[0]`. Duyệt source từ đầu, giữ giá trị đầu tiên khác null cho từng key. `false`, `0`, chuỗi rỗng đều có giá trị. Dùng Map hoặc object không prototype, không gán key remote vào object lồng nhau bằng deep-set.
-4. Trong cùng label, gộp ưu tiên từ cao xuống thấp: **overrides local → remote pha active → remote pha default → defaults local**. Trong từng pha giữ nguyên thứ tự server, kể cả source overrides do server trả về. Đây là chính sách Nest cho các lớp local; Spring Boot còn có các nguồn CLI, system properties và quy tắc import riêng. Danh sách/map xuất hiện dưới dạng giá trị JSON tại một key được thay nguyên giá trị. Các key phẳng như `hosts[0]` được truy xuất nguyên văn. Hỗ trợ placeholder MVP dạng `${key}` và `${key:default}` trong giá trị chuỗi sau merge, xử lý nhiều tham chiếu và tham chiếu bắc cầu. Tra trên chính map hiệu lực. Với nhu cầu `${DB_HOST}`, app ánh xạ DB_HOST vào overrides. Thiếu key không có default, chu kỳ hay biểu thức lồng ngoài tập hỗ trợ phải có lỗi khi sử dụng key đó. Resolve lười để placeholder riêng của ứng dụng Java trong cấu hình chung không cản startup của Nest. Không thực thi biểu thức.
-5. Snapshot chỉ xuất hiện sau khi hoàn tất mọi pha và validate các key ứng dụng yêu cầu. API `get(key)` trả giá trị JSON hoặc undefined, `require(key)` báo lỗi thiếu key; `metadata()` trả trạng thái `remote|local-only|disabled`, app, profiles, label, version/state của pha cuối. Trả dữ liệu chỉ đọc, tránh lộ tham chiếu cho phép thay đổi snapshot; không đổ config vào `process.env`. TypeScript generic đơn thuần không thay cho kiểm tra kiểu ở runtime. Đối với app dùng `@nestjs/config`, cung cấp recipe inject service này vào factory của module nghiệp vụ. `ConfigService.get()` của Nest không tự động đọc snapshot. [Nest configuration](https://docs.nestjs.com/techniques/configuration)
+4. Trong cùng label, gộp ưu tiên từ cao xuống thấp: **overrides local → biến môi trường → remote pha active → remote pha default → defaults local**. Từ 0.4.0, biến môi trường đứng trên remote như `systemEnvironment` của Spring Boot, và nguồn remote có tên xuất hiện ở cả hai pha (ví dụ source overrides do server trả về) chỉ giữ vị trí ở pha default như client Java. Chi tiết và kết quả đối chứng ở [plan 0.4.0](SPRING-CLOUD-CONFIG-NESTJS-CONFIG-PLAN.md) mục 2.2 và 3.7. Danh sách/map xuất hiện dưới dạng giá trị JSON tại một key được thay nguyên giá trị. Các key phẳng như `hosts[0]` được truy xuất nguyên văn. Hỗ trợ placeholder MVP dạng `${key}` và `${key:default}` trong giá trị chuỗi sau merge, xử lý nhiều tham chiếu và tham chiếu bắc cầu. Tra theo cùng thứ tự ưu tiên, nên `${DB_HOST}` đọc trực tiếp biến môi trường. Thiếu key không có default, chu kỳ hay biểu thức lồng ngoài tập hỗ trợ phải có lỗi khi sử dụng key đó. Resolve lười để placeholder riêng của ứng dụng Java trong cấu hình chung không cản startup của Nest. Không thực thi biểu thức.
+5. Snapshot chỉ xuất hiện sau khi hoàn tất mọi pha và validate các key ứng dụng yêu cầu. API `get(key)` trả giá trị JSON hoặc undefined, `require(key)` báo lỗi thiếu key; `metadata()` trả trạng thái `remote|local-only|disabled`, app, profiles, label, version/state của pha cuối. Trả dữ liệu chỉ đọc, tránh lộ tham chiếu cho phép thay đổi snapshot; không đổ config vào `process.env`. TypeScript generic đơn thuần không thay cho kiểm tra kiểu ở runtime. Đối với app dùng `@nestjs/config`, từ 0.4.0 `createSpringCloudConfigSource()` cấp factory cho `registerAs` (`bind` theo schema `cfg`, `namespace`, `map`), nên `ConfigService.get()` đọc được cấu hình remote qua namespace. Thiết kế ở [plan 0.4.0](SPRING-CLOUD-CONFIG-NESTJS-CONFIG-PLAN.md) mục 3. [Nest configuration](https://docs.nestjs.com/techniques/configuration)
 
 **Fixture bắt buộc** cho `GET /config/fin-knowledge/prod,postgres/main`:
 
@@ -147,7 +147,7 @@ Ghi chẩn đoán bằng Nest Logger hoặc callback cục bộ với mã lỗi,
 
 ## 7. Chạy lại bộ đối chứng
 
-Fixture dùng Java 17, Spring Boot 3.5.0 và Spring Cloud BOM 2025.0.0. BOM chọn Spring Cloud Config Server/Client 4.3.0. Maven biên dịch hai chương trình Java và tạo classpath trong thư mục `target` của fixture.
+Fixture dùng Java 17, Spring Boot 3.5.0 và Spring Cloud BOM 2025.0.0. BOM chọn Spring Cloud Config Server/Client 4.3.0. Maven biên dịch các chương trình Java (`ConfigServer`, `ConfigReader`, `BindingProbe`) và tạo classpath trong thư mục `target` của fixture.
 
 ```sh
 npm run build
@@ -155,7 +155,7 @@ mvn -B -f test/fixtures/spring-config/pom.xml compile dependency:build-classpath
 node test/fixtures/spring-config/compare.cjs
 ```
 
-Script dựng server trên loopback, khởi chạy Java client và so sánh các key chung với kết quả từ `loadSpringCloudConfig`. Git fixture dùng repository tạm với nhánh `main` và `release/test`. Chạy `npm test` để xác minh hợp đồng HTTP, chính sách fallback và hành vi của provider trong ứng dụng Nest.
+Script dựng server trên loopback, khởi chạy Java client và so sánh các key chung với kết quả từ `loadSpringCloudConfig`, object `binding` với `bindConfig()`, các lượt có env hoặc server override, lượt không có config import, và các ca `Binder` qua `BindingProbe`. Git fixture dùng repository tạm với nhánh `main` và `release/test`. Chạy `npm test` để xác minh hợp đồng HTTP, chính sách fallback và hành vi của provider trong ứng dụng Nest.
 
 Trên Spring Cloud Config 4.3.0 với Native backend, ở profile `prod`, cả Java và Nest trả `pool.size=12` cho `fin-knowledge,shared-db` và `pool.size=8` khi đảo thành `shared-db,fin-knowledge`.
 
@@ -170,5 +170,21 @@ Trên Spring Cloud Config 4.3.0 với Native backend, ở profile `prod`, cả J
 | Native | `activation` bật `prod` từ nguồn default | 21 |
 | Git | `prod`, label mặc định `main` | 8 |
 | Git | `prod`, label `release/test` | 42 |
+
+Từ 0.4.0, mỗi lượt trên còn so object `@ConfigurationProperties("binding")` của Java với `bindConfig(snapshot, 'binding', schema)` của Nest. Hai bên cho cùng object ở mọi profile, Git label và tổ hợp tên cấu hình. Các lượt bổ sung chạy ngày 2026-12-17:
+
+| Lượt | Kết quả ở cả Java và Nest |
+| --- | --- |
+| A: `prod`, không env | `pool.size` 8 |
+| B: `prod`, env `POOL_SIZE=99` | 99 |
+| `prod`, env `BINDING_MAX_SIZE=33`, `BINDING_REPLICAS=e1,e2` | `maxSize` 33, `replicas` `[e1, e2]` |
+| D: `prod`, server override `pool.size=77` | 8 |
+| E: như D, env `POOL_SIZE=99` | 99 |
+| F: chỉ `default`, server override 77 | 77 |
+| G: như F, env `POOL_SIZE=99` | 99 |
+| Không có config import, ba bộ env `BINDING_*` | Cùng object `binding`, gồm giá trị mặc định, CSV, chỉ số `_0`, tên `MAXSIZE` và `MAX_SIZE` |
+| `BindingProbe`: `Binder` bind `Map<String, Object>`, `List<String>`, `Integer` | 27 ca khớp `namespaceConfig()`/`bindConfig()`: 1–9, L1–L5, C1, T1–T4 của plan 0.4.0 mục 2.3, cùng CSV có phần tử rỗng, chuỗi rỗng và chuỗi khoảng trắng |
+
+Server override là chuỗi trong response nên các lượt D và F so theo chuỗi. Lượt chạy này biên dịch fixture bằng `javac -parameters` trên cùng bộ jar mà Maven phân giải, vì máy chạy không có Maven. CI vẫn dùng lệnh `mvn` ở trên.
 
 Mỗi lần đối chiếu kiểm tra thêm boolean, giá trị `0`, key riêng của ứng dụng và placeholder. Nest cũng tải được `main` sau label 404 trên Git backend. Bộ test Node đạt 18/18. Gói npm đã được cài và khởi tạo trong một Nest app sạch với `SPRING_CONFIG_IMPORT` bỏ trống. Bài kiểm thử HTTP xác nhận trường hợp này tạo 0 request và chỉ đọc trực tiếp env. Kết quả liên thông áp dụng cho fixture trên loopback. Cụm nội bộ cần lượt kiểm chứng riêng.

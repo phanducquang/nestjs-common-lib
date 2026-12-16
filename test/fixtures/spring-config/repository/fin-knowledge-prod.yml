@@ -1,2 +1,6 @@
 pool:
   size: 8
+binding:
+  replicas: [p]
+  labels:
+    tier: gold

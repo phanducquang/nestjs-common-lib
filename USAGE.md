@@ -16,6 +16,7 @@ Package `@internal/nestjs-common-lib` cung cấp các module dùng chung cho d�
 | Định dạng lại access log cho một service | [Dựng access log riêng từ JSON](#dựng-access-log-riêng-từ-json) |
 | Dùng chung Config Server với các service Java | [Spring Cloud Config Client](#3-đọc-cấu-hình-từ-spring-cloud-config-server) |
 | Khởi tạo logging từ cấu hình tập trung | [Cấp cấu hình cho logging qua DI](#cấp-cấu-hình-cho-logging-qua-di) |
+| Inject cấu hình có kiểu từ Config Server qua `@nestjs/config` | [Dùng cùng @nestjs/config](#dùng-cùng-nestjsconfig) |
 | Kiểm tra địa chỉ ví từ API hoặc dữ liệu import | [Nhận diện địa chỉ blockchain](#4-nhận-diện-địa-chỉ-blockchain) |
 
 ## 1. Cài đặt vào ứng dụng NestJS
@@ -31,7 +32,7 @@ npm pack --pack-destination /tmp
 Sau đó chạy trong repo ứng dụng. Dùng đúng tên file mà `npm pack` in ra nếu phiên bản đã thay đổi.
 
 ```sh
-npm install /tmp/internal-nestjs-common-lib-0.3.0.tgz
+npm install /tmp/internal-nestjs-common-lib-0.4.0.tgz
 ```
 
 Nếu package đã có trên npm registry của tổ chức, cấu hình npm dùng registry đó rồi chạy `npm install @internal/nestjs-common-lib`.
@@ -546,11 +547,13 @@ Dùng khi service NestJS cần đọc cùng bộ cấu hình với các service 
 database:
   host: db.prod.example.test
   port: 5432
+  max-size: 20
+  ssl: true
 observability:
   service-name: fin-knowledge
 ```
 
-Trong ứng dụng NestJS, đặt các biến dưới đây. Thay URL và profile bằng giá trị trong môi trường của bạn. Nếu dùng file `.env`, chạy `node --env-file=.env dist/main.js` sau khi build app để nạp env trước khi Nest khởi tạo.
+Trong ứng dụng NestJS, đặt các biến dưới đây. Thay URL và profile bằng giá trị trong môi trường của bạn. Biến có thể đến từ môi trường triển khai, từ `node --env-file=.env dist/main.js`, hoặc từ file `.env` do `ConfigModule.forRoot()` của `@nestjs/config` nạp.
 
 ```dotenv
 SPRING_APPLICATION_NAME=fin-knowledge-api
@@ -559,6 +562,13 @@ SPRING_PROFILES_ACTIVE=prod,postgres
 SPRING_CONFIG_IMPORT=configserver:https://config.example.test/config
 SPRING_CLOUD_CONFIG_LABEL=main
 ```
+
+| Nhu cầu | Mục |
+| --- | --- |
+| Inject object cấu hình có kiểu qua `@nestjs/config` | [Dùng cùng @nestjs/config](#dùng-cùng-nestjsconfig), [Khai báo kiểu cấu hình](#khai-báo-kiểu-cấu-hình) |
+| Đọc từng key trong provider | [Bật tải cấu hình và đăng ký module](#bật-tải-cấu-hình-và-đăng-ký-module) |
+| Biết giá trị nào thắng khi env và Config Server cùng có key | [Thứ tự ưu tiên và biến môi trường](#thứ-tự-ưu-tiên-và-biến-môi-trường) |
+| Đọc cấu hình trong CLI hoặc trước `NestFactory.create()` | [Đọc cấu hình trước khi tạo ứng dụng](#đọc-cấu-hình-trước-khi-tạo-ứng-dụng) |
 
 ### Chọn tên cấu hình trên Config Server
 
@@ -572,12 +582,14 @@ Thứ tự ưu tiên là option `name` trong `SpringCloudConfigModule.forRoot({ 
 
 | Cấu hình import | Hành vi |
 | --- | --- |
-| Thiếu hoặc rỗng `SPRING_CONFIG_IMPORT` | `SpringCloudConfigService` đọc giá trị env hiện tại theo đúng tên biến. Module bỏ qua HTTP, async options factory, dependency khai báo cho factory và validation remote |
+| Thiếu hoặc rỗng `SPRING_CONFIG_IMPORT` | Env view: đọc `process.env` hiện tại theo tên biến của Spring, ví dụ `database.host` đọc `DATABASE_HOST`. Bỏ qua HTTP, options factory, `requiredKeys` và `validate`. `metadata().status` là `disabled` |
 | `configserver:https://…` | Tải lúc startup. App dừng nếu remote không khả dụng hoặc cấu hình không hợp lệ |
-| `optional:configserver:https://…` | Có thể dùng `defaults` và `overrides` khi remote không khả dụng hoặc thiếu label. Lỗi xác thực, chứng thư TLS, response sai cấu trúc và thiếu key bắt buộc vẫn dừng startup |
+| `optional:configserver:https://…` | Có thể dùng `defaults`, `overrides` và env khi remote không khả dụng hoặc thiếu label. Lỗi xác thực, chứng thư TLS, response sai cấu trúc và thiếu key bắt buộc vẫn dừng startup |
 | `configserver:` | Lấy URI từ option `uris` hoặc `SPRING_CLOUD_CONFIG_URI`. Mặc định là `http://localhost:8888` |
 
-Đăng ký module trong `AppModule` và inject `SpringCloudConfigService` vào provider cần đọc cấu hình. Nếu đã có HTTP logging, bổ sung module cấu hình vào cùng danh sách `imports`. Với feature module riêng, khai báo `const remote = SpringCloudConfigModule.forRoot(...)` ở một file dùng chung rồi import cùng instance `remote` ở các nơi cần service.
+Module đọc `SPRING_CONFIG_IMPORT` khi provider `SpringCloudConfigService` được tạo, sau khi Nest đã xử lý mọi module trong `imports`. Vì vậy biến nạp từ `.env` qua `ConfigModule.forRoot()` luôn được thấy, không phụ thuộc thứ tự khai báo hay phiên bản `@nestjs/config`.
+
+Đăng ký module trong `AppModule` và inject `SpringCloudConfigService` vào provider cần đọc cấu hình. Nếu đã có HTTP logging, bổ sung module cấu hình vào cùng danh sách `imports`. Với feature module riêng, khai báo `const remote = SpringCloudConfigModule.forRoot(...)` ở một file dùng chung rồi import cùng instance `remote` ở các nơi cần service. Khi dùng `@nestjs/config`, đăng ký bằng `forSource()` như mục [Dùng cùng @nestjs/config](#dùng-cùng-nestjsconfig) để hai bên đọc cùng một lần tải.
 
 ```ts
 import { Injectable, Module } from '@nestjs/common';
@@ -609,35 +621,241 @@ export class AppModule {}
 
 `DatabaseSettings.host` đọc `db.prod.example.test` với cấu hình mẫu. Để kiểm tra ứng dụng đã lấy cấu hình từ đâu, gọi `metadata()` trong provider. Kết quả khi tải remote có `status: 'remote'`, `name: 'fin-knowledge'`, `profiles: ['prod', 'postgres']` và `label: 'main'`. Khi dùng fallback có `status: 'local-only'`. Khi tắt tải có `status: 'disabled'`.
 
-`get(key)` trả giá trị hoặc `undefined`. `require(key)` báo lỗi nếu thiếu. Dữ liệu remote giữ kiểu JSON, ví dụ `config.get('database.port')` trả số `5432`. Key phân biệt đúng tên, ví dụ `database.host` và `DATABASE_HOST` là hai key riêng. Env trả chuỗi.
+`get(key)` trả giá trị hoặc `undefined`. `require(key)` báo lỗi nếu thiếu. Key được tra theo [thứ tự ưu tiên](#thứ-tự-ưu-tiên-và-biến-môi-trường) dưới đây, trong đó biến môi trường đứng trên Config Server. Ở các nguồn remote, key phải đúng tên: `get('database.maxSize')` không đọc `database.max-size`. Dùng [`bind`](#khai-báo-kiểu-cấu-hình) khi cần ghép tên nới lỏng và chuyển kiểu như `@ConfigurationProperties`. Dữ liệu remote giữ kiểu JSON, ví dụ `get('database.port')` trả số `5432`. Giá trị từ env luôn là chuỗi.
 
-Client tải profile `default` trước rồi tải profile hoạt động nếu cần. Thứ tự ưu tiên từ cao xuống thấp là `overrides` local, cấu hình remote theo profile hoạt động, remote mặc định, rồi `defaults` local. Nếu cả hai phản hồi có `version` và hai giá trị khác nhau, client tải lại cả hai pha theo thiết lập `retry` trong giới hạn `deadlineMs`. Khi hết lượt thử, client dừng startup với mã `response` và `reason: 'version-mismatch'`, kể cả trong chế độ `optional`. Không bật `retry` thì client dừng ngay ở lần lệch đầu tiên. Khởi động lại process để tải snapshot mới.
+Client tải profile `default` trước rồi tải profile hoạt động nếu cần. Nếu cả hai phản hồi có `version` và hai giá trị khác nhau, client tải lại cả hai pha theo thiết lập `retry` trong giới hạn `deadlineMs`. Khi hết lượt thử, client dừng startup với mã `response` và `reason: 'version-mismatch'`, kể cả trong chế độ `optional`. Không bật `retry` thì client dừng ngay ở lần lệch đầu tiên. Khởi động lại process để tải snapshot mới.
 
-Placeholder dạng `${database.port:5432}` được xử lý khi đọc, theo thứ tự giống Spring. Client tìm key trong snapshot trước, rồi biến môi trường. Tên biến môi trường được thử theo đúng tên, sau đó theo tên chữ hoa với `.` và `-` đổi thành `_`, ví dụ `${db.host}` đọc `DB_HOST` và `${db.max-size}` đọc `DB_MAX_SIZE` hoặc `DB_MAXSIZE`. Giá trị sau dấu `:` chỉ dùng khi không nguồn nào có key. Snapshot giữ env tại thời điểm tải, nên thay đổi `process.env` sau đó không ảnh hưởng giá trị đọc. Tránh đặt tên placeholder trùng biến hệ thống: `${path:api}` nhận giá trị của `PATH`, giống service Java đọc cùng cấu hình. Placeholder không phân giải được làm `get()` và `require()` báo lỗi `placeholder` với `reason: 'unresolved'` và `key` là tên placeholder.
+Placeholder dạng `${database.port:5432}` được xử lý khi đọc, theo cùng thứ tự ưu tiên với `get()`. `${pool.size}` lấy `POOL_SIZE` nếu môi trường có biến này, kể cả khi remote có `pool.size`, giống Java. Giá trị sau dấu `:` chỉ dùng khi không nguồn nào có key. Tránh đặt tên placeholder trùng biến hệ thống: `${path:api}` nhận giá trị của `PATH`, giống service Java đọc cùng cấu hình. Placeholder không phân giải được làm `get()` và `require()` báo lỗi `placeholder` với `reason: 'unresolved'` và `key` là tên placeholder.
+
+### Thứ tự ưu tiên và biến môi trường
+
+Thứ tự từ cao xuống thấp giống Spring Boot, nên service Nest và service Java dùng chung Config Server và cùng env đọc cùng giá trị.
+
+| Thứ tự | Nguồn | Tương ứng bên Java |
+| --- | --- | --- |
+| 1 | `overrides` trong options | Command-line args, system properties |
+| 2 | Biến môi trường | `systemEnvironment` |
+| 3 | Remote theo profile hoạt động, giữ thứ tự Config Server trả về | Config Data từ `configserver:` có profile |
+| 4 | Remote profile `default` | Config Data từ `configserver:` không profile |
+| 5 | `defaults` trong options | `SpringApplication.setDefaultProperties` |
+
+Một key được tra trong env theo tên chính xác trước, rồi theo tên Spring suy ra: `.` và `-` đổi thành `_`, chữ hoa, và dạng bỏ `-`. Ví dụ `database.max-size` đọc `DATABASE_MAX_SIZE` hoặc `DATABASE_MAXSIZE`. Chỉ số danh sách `database.replicas[0]` đọc `DATABASE_REPLICAS_0` hoặc `DATABASE_REPLICAS_0_`. Snapshot remote giữ env tại lúc tải, nên đổi `process.env` sau đó không đổi giá trị. Env view đọc `process.env` tại lúc gọi.
+
+Các cờ `allow-override`, `override-none`, `override-system-properties` trên remote không đổi thứ tự này, giống Spring Boot với `spring.config.import=configserver:`. Muốn ép một giá trị thắng env thì đặt trong `overrides` của options.
+
+Lưu ý khi triển khai:
+
+- **Giá trị env là chuỗi.** `get('pool.size')` trả số `8` khi lấy từ remote nhưng trả chuỗi `"99"` khi môi trường có `POOL_SIZE=99`. Dùng `bind` để luôn nhận số, hoặc tự chuyển kiểu sau `get()`.
+- **Biến trùng tên ngoài ý muốn.** Biến có sẵn như `PATH`, `HOME`, `PORT` ghi đè key `path`, `home`, `port`. Kubernetes tự thêm biến service link cho mỗi Service trong namespace: Service `database` tạo `DATABASE_PORT=tcp://10.0.0.12:5432`, ghi đè `database.port` và làm `bind` báo `bind-type`. Service Java trong cùng pod gặp đúng lỗi này. Đặt `enableServiceLinks: false` trong Pod spec và tránh key một segment trùng biến hệ thống.
+- **Override của Config Server.** Với `spring.cloud.config.server.overrides`, Config Server trả nguồn override ở đầu cả hai pha. Client Java chỉ giữ nguồn này ở vị trí của pha `default`, nên khi tải hai pha, override xếp dưới các file chỉ có ở profile hoạt động. Nest làm giống vậy. Khi chỉ tải profile `default`, override đứng đầu nhóm remote. Env vẫn thắng override trong cả hai trường hợp.
+
+### Dùng cùng @nestjs/config
+
+Dùng khi ứng dụng đã đọc cấu hình qua `ConfigService` hoặc `@Inject(config.KEY)` của `@nestjs/config`. Thư viện không phụ thuộc `@nestjs/config`, ứng dụng tự cài bản 4.x hoặc 12.x.
+
+```sh
+npm install @nestjs/config
+```
+
+Tạo một source dùng chung cho mọi namespace. Mỗi factory của `registerAs` lấy một phần của cùng snapshot, nên Config Server chỉ nhận một lần tải cho mỗi pha profile dù có nhiều namespace. Schema `databaseSchema` được khai báo ở [Khai báo kiểu cấu hình](#khai-báo-kiểu-cấu-hình).
+
+```ts
+// config/spring.ts
+import { registerAs } from '@nestjs/config';
+import { createSpringCloudConfigSource } from '@internal/nestjs-common-lib';
+import { databaseSchema } from './database.schema';
+
+export const spring = createSpringCloudConfigSource({
+  requiredKeys: ['database.host'],
+});
+
+export const databaseConfig = registerAs('database', spring.bind('database', databaseSchema));
+export const observabilityConfig = registerAs('observability', spring.namespace('observability'));
+export const loggingConfig = registerAs('logging', spring.map(config => ({
+  serviceName: String(config.get('observability.service-name') ?? 'fin-knowledge'),
+  format: 'json' as const,
+})));
+```
+
+```ts
+// app.module.ts
+import { Inject, Injectable, Module } from '@nestjs/common';
+import { ConfigModule, ConfigService, type ConfigType } from '@nestjs/config';
+import { LoggingModule, SpringCloudConfigModule } from '@internal/nestjs-common-lib';
+import { databaseConfig, loggingConfig, observabilityConfig, spring } from './config/spring';
+
+@Injectable()
+export class DatabaseSettings {
+  constructor(
+    @Inject(databaseConfig.KEY) readonly database: ConfigType<typeof databaseConfig>,
+    private readonly config: ConfigService,
+  ) {}
+
+  get maxSize(): number {
+    return this.config.getOrThrow<number>('database.maxSize');
+  }
+}
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true, load: [databaseConfig, observabilityConfig] }),
+    SpringCloudConfigModule.forSource(spring),
+    LoggingModule.forRootAsync(loggingConfig.asProvider()),
+  ],
+  providers: [DatabaseSettings],
+})
+export class AppModule {}
+```
+
+Bootstrap giữ như mục 2 với `FastifyAdapter`.
+
+```ts
+// main.ts
+import { NestFactory } from '@nestjs/core';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { installHttpLogging } from '@internal/nestjs-common-lib';
+import { AppModule } from './app.module';
+
+async function bootstrap() {
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule,
+    new FastifyAdapter(),
+  );
+  installHttpLogging(app);
+  await app.listen(3000, '127.0.0.1');
+}
+
+void bootstrap();
+```
+
+Với cấu hình mẫu ở đầu mục 3:
+
+- `DatabaseSettings.database` có kiểu `DatabaseConfig` và nhận `{ host: 'db.prod.example.test', port: 5432, maxSize: 20, ssl: true, mode: 'primary', replicas: [], labels: {}, pool: { min: 0 } }`.
+- `ConfigService.get('database.maxSize')` trả số `20`. `ConfigService.get('observability.service-name')` trả `'fin-knowledge'`.
+- Access log và log ứng dụng có `service` là `fin-knowledge`, lấy từ `loggingConfig`.
+- `SpringCloudConfigService` inject ở provider khác đọc cùng snapshot với các namespace.
+
+| Factory | Kết quả |
+| --- | --- |
+| `spring.bind(prefix, schema)` | Object có kiểu theo schema, ghép tên nới lỏng và chuyển kiểu như `@ConfigurationProperties`. Cách khuyến nghị |
+| `spring.namespace(prefix)` | Object gom mọi key dưới prefix, không chuyển kiểu, tên key giữ nguyên (`service-name`). Truyền `{ keys: 'camelCase' }` để đổi thành `serviceName` |
+| `spring.map(fn)` | Kết quả của `fn(snapshot)`, dùng khi cần tự dựng object |
+
+Lưu ý:
+
+- **`namespace()` giống Spring bind `Map<String, Object>`.** Object có thể chứa cả `max-size` lẫn `maxSize` nếu nguồn có cả hai tên, thêm `max: { size: '9' }` từ biến `X_MAX_SIZE`, và phần tử danh sách có chỉ số được trộn giữa các nguồn. Khi một nguồn có cả `a` và `a.b`, `a` thắng. Dùng `bind` khi cần object gọn và danh sách lấy nguyên từ một nguồn.
+- **Object đã đóng băng.** `ConfigService.set('database.host', ...)` không đổi được giá trị trong namespace.
+- **Options cần tính lúc chạy.** Truyền hàm: `createSpringCloudConfigSource(() => ({ headers: { Authorization: 'Bearer ' + readToken() } }))`. Hàm chỉ được gọi khi có `SPRING_CONFIG_IMPORT`. Options cần DI thì dùng `SpringCloudConfigModule.forRootAsync()` và đọc cấu hình qua `SpringCloudConfigService`.
+- **Source dùng chung trong process.** Source khai báo ở module scope trả cùng snapshot cho mọi app trong cùng process, kể cả các test e2e. Tạo source trong một hàm khi mỗi test cần options khác nhau. Lần tải lỗi không được giữ lại, nên lần bootstrap sau tải lại.
+- **Khởi động lỗi.** Thiếu `requiredKeys`, field bắt buộc của schema, hoặc giá trị sai kiểu làm bootstrap dừng với `SpringCloudConfigError`, ví dụ `Spring Cloud Config: validation [bind-type, key "database.port"]`.
+
+### Khai báo kiểu cấu hình
+
+Interface TypeScript không tồn tại lúc chạy, nên thư viện cung cấp bộ dựng schema `cfg`. Có hai cách khai báo, kết quả lúc chạy như nhau.
+
+Cách 1: interface là nguồn kiểu. `ConfigSchema<DatabaseConfig>` báo lỗi biên dịch khi schema thiếu field, thừa field, sai loại node, `default` sai kiểu, hoặc field bắt buộc lại khai báo `optional: true`. Field tùy chọn như `timeoutMs?` cần `optional: true` hoặc `default`.
+
+```ts
+// config/database.schema.ts
+import { cfg, type ConfigSchema } from '@internal/nestjs-common-lib';
+
+export interface DatabaseConfig {
+  host: string;
+  port: number;
+  maxSize: number;
+  ssl: boolean;
+  mode: 'primary' | 'replica';
+  replicas: string[];
+  labels: Record<string, string>;
+  pool: { min: number };
+  timeoutMs?: number;
+}
+
+export const databaseSchema: ConfigSchema<DatabaseConfig> = cfg.object({
+  host: cfg.string({ nonEmpty: true }),
+  port: cfg.integer({ default: 5432, min: 1, max: 65535 }),
+  maxSize: cfg.integer({ default: 10 }),
+  ssl: cfg.boolean({ default: false }),
+  mode: cfg.enumOf(['primary', 'replica'], { default: 'primary' }),
+  replicas: cfg.list(cfg.string(), { default: [] }),
+  labels: cfg.record(cfg.string(), { default: {} }),
+  pool: cfg.object({ min: cfg.integer({ default: 0 }) }),
+  timeoutMs: cfg.integer({ optional: true }),
+});
+```
+
+Cách 2: schema là nơi khai báo duy nhất, kiểu được suy ra bằng `InferConfig`. Thêm field vào schema thì kiểu cập nhật theo. Khi chỉ inject qua `ConfigType<typeof cacheConfig>` thì không cần `InferConfig`.
+
+```ts
+import { cfg, type InferConfig } from '@internal/nestjs-common-lib';
+
+export const cacheSchema = cfg.object({
+  host: cfg.string(),
+  ttlSeconds: cfg.integer({ default: 60 }),
+  prefix: cfg.string({ optional: true }),
+});
+
+export type CacheConfig = InferConfig<typeof cacheSchema>;
+// { host: string; ttlSeconds: number; prefix?: string }
+```
+
+| Builder | Kiểu TypeScript | Tùy chọn |
+| --- | --- | --- |
+| `cfg.string()` | `string` | `default`, `optional`, `nonEmpty` (chuỗi chỉ có khoảng trắng coi như chưa đặt) |
+| `cfg.integer()`, `cfg.number()` | `number` | `default`, `optional`, `min`, `max` |
+| `cfg.boolean()` | `boolean` | `default`, `optional` |
+| `cfg.enumOf(values)` | Union các literal trong `values` | `default`, `optional` |
+| `cfg.list(item)` | `T[]` | `default`, `optional` |
+| `cfg.record(item)` | `Record<string, T>` | `default`, `optional` |
+| `cfg.object(shape)` | Object lồng nhau | `optional` |
+
+Field thiếu giá trị nhận `default`, bị bỏ khỏi object nếu `optional`, hoặc báo `bind-missing`. Field có `default` luôn có giá trị nên không mang dấu `?` trong kiểu.
+
+**Ghép tên.** Field camelCase được tìm theo tên kebab như Spring: `maxSize` dưới prefix `database` khớp `database.max-size`, `database.maxSize`, `database.max_size` và `database.maxsize`. Giá trị lấy từ nguồn ưu tiên cao nhất có một trong các tên này. Ở env, field này đọc `DATABASE_MAX_SIZE` hoặc `DATABASE_MAXSIZE`, nên cùng schema chạy được với `.env` local và với Config Server. Prefix cũng so theo tên nới lỏng. Key dưới prefix không thuộc schema bị bỏ qua.
+
+**Chuyển kiểu.** Kết quả đã được đối chiếu với `@ConfigurationProperties` của Spring Boot 3.5 trên cùng dữ liệu.
+
+| Node | Giá trị nhận | Ghi chú |
+| --- | --- | --- |
+| `string` | Chuỗi. Số và boolean JSON được đổi bằng `String()` | Object hoặc mảng báo `bind-type` |
+| `integer` | Số nguyên JSON, hoặc chuỗi số nguyên sau khi trim | `"5432"` → `5432`. `"12.5"`, `"0x10"`, `"1e3"`, chuỗi chỉ có khoảng trắng báo `bind-type` |
+| `number` | Số hữu hạn JSON, hoặc chuỗi thập phân, có thể có số mũ | `"Infinity"`, `"NaN"` báo `bind-type` |
+| `boolean` | Boolean JSON. Chuỗi không phân biệt hoa thường `true`/`on`/`yes`/`1` và `false`/`off`/`no`/`0` | `"maybe"` báo `bind-type` |
+| `enumOf` | Chuỗi so với từng literal, bỏ qua hoa thường, `-` và `_` | `REPLICA` trả `'replica'` |
+| `list` | Key có chỉ số (`replicas[0]`), mảng JSON, hoặc chuỗi CSV. Ở env: `DATABASE_REPLICAS_0` hoặc CSV `DATABASE_REPLICAS` | Danh sách lấy nguyên từ một nguồn, env có danh sách thì thay nguyên danh sách remote. Phần tử CSV được trim, phần tử rỗng vẫn giữ (`"a,,b"` → `['a', '', 'b']`). Chuỗi rỗng là danh sách rỗng. Chỉ số phải liên tục từ 0 |
+| `record` | Các key con, ví dụ `labels.team`. Ở env: biến bắt đầu bằng `DATABASE_LABELS_`, tên key viết thường | Gộp entry từ mọi nguồn theo thứ tự ưu tiên |
+| `object` | Các field con theo schema | Object `optional` không có key nào được bỏ khỏi kết quả |
+
+Chuỗi rỗng ở node khác `string` và `list` nghĩa là field chưa đặt, nên áp dụng `default` mà không đọc tiếp nguồn thấp hơn, giống Spring.
+
+Kết quả là object thường, đóng băng sâu, chỉ có field trong schema. `get('database.replicas[1]')` vẫn đọc theo key phẳng như `Environment.getProperty()` của Java, nên có thể khác `bind` khi danh sách có độ dài khác nhau giữa các nguồn.
+
+| `reason` với mã `validation` | Nguyên nhân |
+| --- | --- |
+| `bind-type` | Giá trị không chuyển được sang kiểu của node, hoặc ngoài `min`/`max` |
+| `bind-missing` | Thiếu field bắt buộc, hoặc phần tử danh sách không có giá trị |
+| `bind-schema` | Schema sai cấu trúc khi gọi từ JavaScript, hoặc `default` không hợp lệ |
+| `namespace-key` | Key dưới prefix sai cấu trúc, chỉ số danh sách không liên tục, hoặc segment `__proto__`/`constructor`/`prototype` |
+| `namespace-unsupported` | Gọi `bind`/`namespace` trên snapshot tự dựng, không do thư viện tải |
+
+`key` trong lỗi là đường dẫn đầy đủ, ví dụ `database.max-size`. Message không chứa giá trị cấu hình.
+
+Không dùng `@nestjs/config` thì gọi `bindConfig(config, 'database', databaseSchema)` với `config` là `SpringCloudConfigService` hoặc snapshot từ `loadSpringCloudConfig()`.
 
 ### Chạy local bằng env hoặc cấu hình dự phòng
 
-Khi phát triển local bằng `.env` hoặc `@nestjs/config`, bỏ `SPRING_CONFIG_IMPORT` và đặt giá trị local.
+Khi phát triển local, bỏ `SPRING_CONFIG_IMPORT` và đặt giá trị trong `.env`.
 
 ```dotenv
 DATABASE_HOST=127.0.0.1
+DATABASE_MAX_SIZE=5
 ```
 
-Ứng dụng tiếp tục đọc `DATABASE_HOST` qua cơ chế hiện có. Nếu inject `SpringCloudConfigService` cho cả hai môi trường, có thể dùng cùng một biểu thức để lấy tên key phù hợp.
+Cùng mã ở trên chạy không cần sửa và không gửi request nào. `databaseConfig` nhận `host = '127.0.0.1'` và `maxSize = 5`. `SpringCloudConfigService.get('database.host')` trả `'127.0.0.1'`. Khi triển khai có Config Server, biến môi trường trùng tên vẫn thắng giá trị remote như ở mục thứ tự ưu tiên.
 
-```ts
-import { SpringCloudConfigService } from '@internal/nestjs-common-lib';
+`forRootAsync()` không gọi `useFactory` khi thiếu `SPRING_CONFIG_IMPORT`. Module trong `imports` và provider trong `inject` của nó vẫn được Nest tạo như mọi provider khác, kể cả `onModuleInit`. Nếu chúng kết nối hệ thống ngoài lúc khởi tạo, ví dụ client Vault, local cần cấu hình cho kết nối đó hoặc không đăng ký chúng.
 
-export function resolveDatabaseHost(config: SpringCloudConfigService): string {
-  const host = config.get('database.host') ?? process.env.DATABASE_HOST;
-  if (typeof host !== 'string' || !host.trim()) {
-    throw new Error('Cần cấu hình database.host hoặc DATABASE_HOST');
-  }
-  return host;
-}
-```
-
-Khi vẫn muốn kết nối Config Server ở local nhưng cho phép dùng giá trị dự phòng nếu server không khả dụng, đặt `SPRING_CONFIG_IMPORT=optional:configserver:http://127.0.0.1:8888`. Giữ cấu hình tên ứng dụng và thay lời gọi `forRoot(...)` bằng ví dụ dưới đây.
+Khi vẫn muốn kết nối Config Server ở local nhưng cho phép dùng giá trị dự phòng nếu server không khả dụng, đặt `SPRING_CONFIG_IMPORT=optional:configserver:http://127.0.0.1:8888`. Giữ cấu hình tên ứng dụng và truyền options dưới đây cho `forRoot(...)` hoặc `createSpringCloudConfigSource(...)`.
 
 ```ts
 import { SpringCloudConfigModule } from '@internal/nestjs-common-lib';
@@ -649,7 +867,7 @@ export const remote = SpringCloudConfigModule.forRoot({
 });
 ```
 
-Nếu server truy cập được, `database.host` từ remote được ưu tiên. Khi dùng địa chỉ dự phòng, `metadata().status` là `local-only`. Dùng `overrides` thay cho `defaults` khi cần ép một giá trị local ưu tiên hơn remote.
+Nếu server truy cập được, `database.host` từ remote được ưu tiên hơn `defaults`. Khi dùng địa chỉ dự phòng, `metadata().status` là `local-only`. Dùng `overrides` thay cho `defaults` khi cần ép một giá trị local thắng cả remote lẫn env.
 
 ### Kết nối Config Server có xác thực hoặc nhiều replica
 
@@ -664,11 +882,11 @@ Nếu server truy cập được, `database.host` từ remote được ưu tiên
 | Ghi đè danh sách profile | Đặt `SPRING_CLOUD_CONFIG_PROFILE=prod,postgres` để ưu tiên hơn `SPRING_PROFILES_ACTIVE` |
 | Thử lại khi gặp lỗi tạm thời | Đặt `retry: true` hoặc truyền object như ví dụ trên. Mặc định timeout mỗi request là 5 giây, với ngân sách 30 giây cho cả lần tải |
 
-Khi tùy chọn kết nối lấy từ một provider local, dùng `SpringCloudConfigModule.forRootAsync({ imports, inject, useFactory })` để chọn URI, secret hoặc thiết lập retry. Nạp biến `SPRING_CONFIG_IMPORT` trước khi đăng ký module bằng `forRoot()` hoặc `forRootAsync()`.
+Khi tùy chọn kết nối lấy từ một provider local, dùng `SpringCloudConfigModule.forRootAsync({ imports, inject, useFactory })` để chọn URI, secret hoặc thiết lập retry. `useFactory` chỉ chạy khi có `SPRING_CONFIG_IMPORT`. Không cần DI thì truyền hàm cho `forRoot()` hoặc `createSpringCloudConfigSource()`.
 
 Dùng `onDiagnostic` để nhận mã lỗi khi tải hoặc kiểm tra phản hồi từ Config Server. Sự kiện có thêm `reason` khi client biết nguyên nhân cụ thể, ví dụ `version-mismatch` hoặc `invalid-json`. Client tiếp tục xử lý retry hoặc fallback theo cấu hình kể cả khi callback ném lỗi hoặc trả Promise bị reject.
 
-`SpringCloudConfigError` giữ `code` như trước và có thêm `reason` ổn định, không chứa secret. Message có dạng `Spring Cloud Config: options [insecure-transport]`. Lỗi `missing-key` và `placeholder` có thêm `key`.
+`SpringCloudConfigError` có `code` và `reason` ổn định, không chứa secret. Message có dạng `Spring Cloud Config: options [insecure-transport]`. Lỗi `missing-key`, `placeholder` và `validation` khi bind có thêm `key`. Các `reason` của `validation` khi bind nằm ở [Khai báo kiểu cấu hình](#khai-báo-kiểu-cấu-hình).
 
 | `reason` với mã `options` | Nguyên nhân |
 | --- | --- |
@@ -709,7 +927,7 @@ const logging = LoggingModule.forRootAsync({
 export class AppModule {}
 ```
 
-Khi gửi request thử ở mục 2, tên lấy từ `observability.service-name` xuất hiện trong phần `[service]` của dòng text. Dùng cùng cách inject cho factory của database hoặc module nghiệp vụ.
+Khi gửi request thử ở mục 2, tên lấy từ `observability.service-name` xuất hiện trong phần `[service]` của dòng text. Dùng cùng cách inject cho factory của database hoặc module nghiệp vụ. Khi ứng dụng dùng `@nestjs/config`, có thể thay bằng `LoggingModule.forRootAsync(loggingConfig.asProvider())` như mục [Dùng cùng @nestjs/config](#dùng-cùng-nestjsconfig).
 
 ### Đọc cấu hình trước khi tạo ứng dụng
 
@@ -738,7 +956,7 @@ async function main() {
 void main();
 ```
 
-Với CLI chỉ cần đọc cấu hình, dùng trực tiếp `snapshot.get(key)` và `snapshot.require(key)`. Các provider dùng `forSnapshot(snapshot)` đọc cùng snapshot đã tải.
+Với CLI chỉ cần đọc cấu hình, dùng trực tiếp `snapshot.get(key)` và `snapshot.require(key)`, hoặc `bindConfig(snapshot, 'database', databaseSchema)` để nhận object có kiểu. Các provider dùng `forSnapshot(snapshot)` đọc cùng snapshot đã tải.
 
 ## 4. Nhận diện địa chỉ blockchain
 

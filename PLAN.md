@@ -1,5 +1,9 @@
 # Kế hoạch NestJS Common Lib
 
+## Spring Cloud Config với @nestjs/config (0.4.0)
+
+Xem [SPRING-CLOUD-CONFIG-NESTJS-CONFIG-PLAN.md](docs/SPRING-CLOUD-CONFIG-NESTJS-CONFIG-PLAN.md) để xem thiết kế, kết quả đối chứng Java và kết quả kiểm thử. Bản 0.4.0 thêm source dùng chung cho `registerAs` (`bind` theo schema `cfg`, `namespace`, `map`), `SpringCloudConfigModule.forSource()`, biến môi trường ưu tiên hơn Config Server như Spring Boot, và quyết định env view lúc provider chạy.
+
 ## Logging Migration Parity (0.3.0)
 
 Xem [LOGGING-MIGRATION-PARITY-PLAN.md](docs/LOGGING-MIGRATION-PARITY-PLAN.md) để xem thiết kế và tiêu chí nghiệm thu. Bản 0.3.0 triển khai request-scoped bindings, HTTP metadata cho JSON và text, chế độ object-first, policy exception và cấu hình query lúc khởi động.
