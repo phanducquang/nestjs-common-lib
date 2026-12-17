@@ -344,7 +344,7 @@ Bật tải bằng biến môi trường, đặt trong môi trường triển kh
 ```dotenv
 SPRING_CONFIG_IMPORT=configserver:https://config.example.test/config
 SPRING_CLOUD_CONFIG_NAME=fin-knowledge
-SPRING_PROFILES_ACTIVE=prod,postgres
+SPRING_CLOUD_CONFIG_PROFILE=prod,postgres
 SPRING_CLOUD_CONFIG_LABEL=main
 ```
 
@@ -671,7 +671,7 @@ Mỗi tùy chọn đặt bằng biến môi trường hoặc truyền vào `forR
 | Biến môi trường | Option | Mặc định và tác dụng |
 | --- | --- | --- |
 | `SPRING_CLOUD_CONFIG_NAME`, `SPRING_APPLICATION_NAME` | `name` | Phần `{application}` của URL. `fin-knowledge,shared-db` tải thêm cấu hình dùng chung, tên sau thắng |
-| `SPRING_CLOUD_CONFIG_PROFILE`, `SPRING_PROFILES_ACTIVE` | `profiles` | Profile hoạt động |
+| `SPRING_CLOUD_CONFIG_PROFILE` | `profiles` | Profile hoạt động, ví dụ `prod,postgres`. Không đặt thì đọc `SPRING_PROFILES_ACTIVE`, cuối cùng là `default` |
 | `SPRING_CLOUD_CONFIG_LABEL` | `labels` | Nhánh Git. `release/2026,main` thử label sau khi label trước trả 404 |
 | `SPRING_CLOUD_CONFIG_URI` | `uris` | Nhiều URL cách nhau bằng dấu phẩy, thử lần lượt. Dùng với `SPRING_CONFIG_IMPORT=configserver:` |
 | `SPRING_CLOUD_CONFIG_USERNAME`, `SPRING_CLOUD_CONFIG_PASSWORD` | `username`, `password` | Basic Auth. Chỉ gửi qua HTTPS hoặc localhost |

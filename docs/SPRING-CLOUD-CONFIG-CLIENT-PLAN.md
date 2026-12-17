@@ -18,7 +18,7 @@ Ví dụ biến môi trường của một service dùng chung server có contex
 
 ```dotenv
 SPRING_APPLICATION_NAME=fin-knowledge
-SPRING_PROFILES_ACTIVE=prod,postgres
+SPRING_CLOUD_CONFIG_PROFILE=prod,postgres
 SPRING_CONFIG_IMPORT=configserver:https://config.example.test/config
 SPRING_CLOUD_CONFIG_LABEL=release-2026
 ```
