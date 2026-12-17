@@ -47,7 +47,7 @@ const logger = pino({
 export class AppModule {}
 ```
 
-Khởi tạo ứng dụng với `FastifyAdapter` và gọi `installHttpLogging(app)` trước `app.init()` hoặc `app.listen()`. Với `forRootAsync`, tạo writer một lần trong `useFactory`, có thể dùng logger singleton được inject từ module của service. Cấu hình này độc lập với `SPRING_CONFIG_IMPORT`. [Ví dụ bootstrap Fastify](<../USAGE.md#2-ghi-log-http-tự-động>)
+Khởi tạo ứng dụng với `FastifyAdapter` và gọi `installHttpLogging(app)` trước `app.init()` hoặc `app.listen()`. Với `forRootAsync`, tạo writer một lần trong `useFactory`, có thể dùng logger singleton được inject từ module của service. Cấu hình này độc lập với `SPRING_CONFIG_IMPORT`. [Ví dụ bootstrap Fastify](<../USAGE.md#21-access-log-http>)
 
 Ví dụ controller gọi `appLogger.info('Đã tải tin', { customer: { token: 'demo' } })` trong một request thành công. Với cấu hình trên, stdout có hai dòng JSON cùng `requestId`. Timestamp, thời lượng và tên handler dưới đây là dữ liệu minh họa.
 
