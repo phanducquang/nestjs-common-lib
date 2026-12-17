@@ -1,6 +1,6 @@
 {
   "name": "@internal/nestjs-common-lib",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Reusable NestJS modules for HTTP and application logging, request correlation, and Spring Cloud Config",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -14,15 +14,15 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "test": "npm run build && node --test test/*.test.cjs",
+    "test": "npm run build && tsc -p test/types && node --test test/*.test.cjs",
     "prepublishOnly": "node scripts/check-publish.cjs && npm run build",
     "test:spring-interop": "node scripts/spring-interop.cjs"
   },
   "peerDependencies": {
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
-    "rxjs": "^7.8.0",
-    "reflect-metadata": "^0.2.0"
+    "reflect-metadata": "^0.2.0",
+    "rxjs": "^7.8.0"
   },
   "dependencies": {
     "@noble/hashes": "^1.8.2",
@@ -31,12 +31,13 @@
   },
   "devDependencies": {
     "@nestjs/common": "^11.0.0",
+    "@nestjs/config": "^4.0.4",
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
     "@nestjs/platform-fastify": "^11.0.0",
     "@types/node": "^22.0.0",
-    "rxjs": "^7.8.0",
     "reflect-metadata": "^0.2.0",
+    "rxjs": "^7.8.0",
     "typescript": "~5.9.3"
   }
 }

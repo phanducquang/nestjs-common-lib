@@ -12,11 +12,14 @@ const { normalizeOptions } = require('../dist/config-client/options');
 
 process.env.SPRING_CONFIG_IMPORT = 'configserver:';
 
+// Config Server names sources after their files; unique names keep both profile phases apart
+// unless a test sends the same name on purpose.
+let sourceCount = 0;
 function reply(res, sources = [], metadata = {}) {
   res.setHeader('content-type', 'application/json');
   res.end(JSON.stringify({
     name: 'fin-knowledge', profiles: ['default'], version: 'abc123',
-    propertySources: sources.map((source, index) => ({ name: String(index), source })),
+    propertySources: sources.map(source => ({ name: 'source-' + ++sourceCount, source })),
     ...metadata,
   }));
 }
@@ -185,7 +188,7 @@ test('preserves Spring source precedence, profiles and immutable typed values', 
   });
 });
 
-test('env-only registration skips remote dependencies and only reads actual env keys', async t => {
+test('env-only registration skips the remote options factory and only reads actual env keys', async t => {
   const previousImport = process.env.SPRING_CONFIG_IMPORT;
   const previousConstructor = process.env.constructor;
   t.after(() => {
@@ -203,9 +206,10 @@ test('env-only registration skips remote dependencies and only reads actual env 
   for (const importValue of [undefined, '  ']) {
     if (importValue === undefined) delete process.env.SPRING_CONFIG_IMPORT;
     else process.env.SPRING_CONFIG_IMPORT = importValue;
+    // The provider decides when it runs, so Nest still creates the declared imports and dependencies.
     const module = SpringCloudConfigModule.forRootAsync({
       imports: [RemoteOptions],
-      inject: [remoteToken, Symbol('missing remote dependency')],
+      inject: [remoteToken],
       useFactory() { assert.fail('remote factory was invoked'); },
     });
     const app = await NestFactory.createApplicationContext(module, { logger: false, abortOnError: false });
@@ -220,7 +224,7 @@ test('env-only registration skips remote dependencies and only reads actual env 
       await app.close();
     }
   }
-  assert.equal(providerCalls, 0);
+  assert.equal(providerCalls, 2);
 });
 
 test('rejects mixed revisions when both profile phases have versions', async t => {
@@ -483,7 +487,7 @@ test('query toggle factory uses a remote-only snapshot and fails closed for othe
   }
 });
 
-test('placeholders fall back to env like Spring, after configuration and before defaults', async t => {
+test('placeholders resolve like Spring: env before remote configuration, defaults last', async t => {
   const names = ['REVIEW_SECRET', 'REVIEW_DB_HOST', 'REVIEW_POOL_MAXSIZE', 'REVIEW_SHADOWED', 'REVIEW_UNSET'];
   const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
   t.after(() => {
@@ -510,7 +514,8 @@ test('placeholders fall back to env like Spring, after configuration and before 
   assert.equal(snapshot.require('url'), 'jdbc://db.prod/app');
   assert.equal(snapshot.require('size'), '30');
   assert.equal(snapshot.require('fallback'), 'local');
-  assert.equal(snapshot.require('shadowed'), 'from-config');
+  // Environment variables rank above Config Server, so REVIEW_SHADOWED wins like in Spring Boot.
+  assert.equal(snapshot.require('shadowed'), 'from-env');
   assert.throws(() => snapshot.get('missing'), error =>
     hasCode('placeholder')(error) && error.reason === 'unresolved' && error.key === 'REVIEW_UNSET');
   process.env.REVIEW_SECRET = 'changed';

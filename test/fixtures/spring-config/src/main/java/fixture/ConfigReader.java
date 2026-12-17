@@ -5,9 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration
+@EnableConfigurationProperties(BindingProperties.class)
 @EnableAutoConfiguration(excludeName = "org.springframework.cloud.config.server.config.ConfigServerAutoConfiguration")
 public class ConfigReader {
     public static void main(String[] args) throws Exception {
@@ -24,6 +26,7 @@ public class ConfigReader {
             values.put("fixture.env-url", env.getProperty("fixture.env-url"));
             values.put("fixture.env-fallback", env.getProperty("fixture.env-fallback"));
             System.out.println("FIXTURE_VALUES=" + new ObjectMapper().writeValueAsString(values));
+            System.out.println("FIXTURE_BINDING=" + new ObjectMapper().writeValueAsString(context.getBean(BindingProperties.class)));
         }
     }
 }
