@@ -1,12 +1,13 @@
 # NestJS Common Lib
 
-`@internal/nestjs-common-lib` provides reusable modules for NestJS 11 applications on Node.js 22.12.0 or later. Register the modules your application needs.
+`@internal/nestjs-common-lib` provides reusable modules for NestJS 11 applications on Node.js 22.15.0 or later. Register the modules your application needs.
 
 | Feature | What it provides | Usage |
 | --- | --- | --- |
 | **Logging** | Pino-powered HTTP and application logs with request IDs and text or JSON output. Optional request bindings, HTTP metadata, and exception details enrich individual records. The examples use Fastify. Express is also supported. | [Logging guide](USAGE.md#2-logging) |
 | **Configuration** | Spring Cloud Config Client for services that share a Config Server. Set `SPRING_CONFIG_IMPORT` to load remote configuration at startup. Typed namespaces for `@nestjs/config` via `registerAs`. | [Configuration guide](USAGE.md#3-spring-cloud-config) |
 | **Blockchain addresses** | Local address validation for Bitcoin mainnet, EVM networks, Solana, and TRON. Use standalone functions or an injectable NestJS service. | [Blockchain address guide](USAGE.md#4-địa-chỉ-blockchain) |
+| **Access statistics** | One OpenTelemetry event per HTTP request, with the route template and the user or anonymous caller. Includes a ClickHouse schema, a Collector configuration, and a Grafana dashboard for calls per API, per user, and per user and API. | [Access statistics guide](USAGE.md#5-thống-kê-lượt-truy-cập) |
 
 ## Installation
 
@@ -16,7 +17,7 @@ When the package is available in your configured npm registry, install it in you
 npm install @internal/nestjs-common-lib
 ```
 
-Import each feature from its own path, such as `@internal/nestjs-common-lib/logging`, `@internal/nestjs-common-lib/config-client`, or `@internal/nestjs-common-lib/blockchain-address`. An application then loads only the dependencies of the features it uses. The package root still exports these three features for existing applications.
+Import each feature from its own path, such as `@internal/nestjs-common-lib/logging`, `@internal/nestjs-common-lib/config-client`, `@internal/nestjs-common-lib/blockchain-address`, or `@internal/nestjs-common-lib/access-stats`. An application then loads only the dependencies of the features it uses. The package root still exports logging, configuration, and blockchain addresses for existing applications.
 
 For installation from a local checkout of the library, follow the steps in the [installation guide](USAGE.md#1-cài-đặt).
 

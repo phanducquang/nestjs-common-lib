@@ -1,6 +1,6 @@
 # Hướng dẫn sử dụng NestJS Common Lib
 
-`@internal/nestjs-common-lib` dành cho NestJS 11 trên Node.js 22.12 trở lên. Ví dụ dùng Fastify, logging cũng chạy trên Express.
+`@internal/nestjs-common-lib` dành cho NestJS 11 trên Node.js 22.15 trở lên. Ví dụ dùng Fastify, logging cũng chạy trên Express.
 
 | Cần làm | Mục |
 | --- | --- |
@@ -9,8 +9,10 @@
 | Giữ `Logger` của NestJS, thay nestjs-pino | [2.3](#23-dùng-logger-của-nestjs) |
 | Ghi cả lỗi từ guard vào access log | [2.4](#24-ghi-lỗi-từ-exception-filter) |
 | Tự định dạng hoặc gửi log tới đích khác | [2.5](#25-gửi-log-tới-đích-khác) |
+| Nhận sự kiện khi request kết thúc | [2.6](#26-nhận-sự-kiện-khi-request-kết-thúc) |
 | Đọc cấu hình từ Spring Cloud Config Server | [3](#3-spring-cloud-config) |
 | Kiểm tra địa chỉ ví blockchain | [4](#4-địa-chỉ-blockchain) |
+| Thống kê lượt gọi theo API, user và anonymous | [5](#5-thống-kê-lượt-truy-cập) |
 
 ## 1. Cài đặt
 
@@ -23,7 +25,7 @@ npm ci && npm run build && npm pack --pack-destination /tmp
 Trong repo ứng dụng (dùng đúng tên file `npm pack` in ra):
 
 ```sh
-npm install /tmp/internal-nestjs-common-lib-0.5.0.tgz '@nestjs/platform-fastify@^11'
+npm install /tmp/internal-nestjs-common-lib-0.6.0.tgz '@nestjs/platform-fastify@^11'
 ```
 
 Nếu package đã có trên npm registry của tổ chức: `npm install @internal/nestjs-common-lib`.
@@ -35,6 +37,7 @@ Import từng tính năng qua đường dẫn riêng để ứng dụng chỉ n�
 | Logging | `@internal/nestjs-common-lib/logging` |
 | Spring Cloud Config | `@internal/nestjs-common-lib/config-client` |
 | Địa chỉ blockchain | `@internal/nestjs-common-lib/blockchain-address` |
+| Thống kê lượt truy cập | `@internal/nestjs-common-lib/access-stats` |
 
 Kiểm tra ứng dụng chỉ dùng `config-client` không nạp Pino:
 
@@ -43,7 +46,9 @@ node -e "require('@internal/nestjs-common-lib/config-client'); console.log(Objec
 # false
 ```
 
-Nâng cấp từ 0.4.0: `import { ... } from '@internal/nestjs-common-lib'` vẫn chạy cho ba tính năng trên, nhưng nạp cả ba. Import thẳng file trong `@internal/nestjs-common-lib/dist/` báo lỗi `ERR_PACKAGE_PATH_NOT_EXPORTED`, đổi sang đường dẫn trong bảng.
+Nâng cấp từ 0.4.0: `import { ... } from '@internal/nestjs-common-lib'` vẫn chạy cho logging, Spring Cloud Config và địa chỉ blockchain, nhưng nạp cả ba. Import thẳng file trong `@internal/nestjs-common-lib/dist/` báo lỗi `ERR_PACKAGE_PATH_NOT_EXPORTED`, đổi sang đường dẫn trong bảng.
+
+Nâng cấp từ 0.5.0: cần Node.js 22.15 trở lên. API và output log không đổi.
 
 ## 2. Logging
 
@@ -341,6 +346,35 @@ export const logging = LoggingModule.forRoot({
 ```
 
 Chỉ cần đổi luồng ra thì truyền stream có sẵn, ví dụ `destination: process.stderr`. Lỗi ném từ `write` không làm hỏng request. Ứng dụng tự đóng hoặc flush đích của mình.
+
+### 2.6 Nhận sự kiện khi request kết thúc
+
+`HttpLogLifecycle.onRequestCompleted()` gọi hàm của bạn sau mỗi request, kèm route mẫu thay vì path thật:
+
+```ts
+import { Injectable, type OnModuleInit } from '@nestjs/common';
+import { HttpLogLifecycle } from '@internal/nestjs-common-lib/logging';
+
+@Injectable()
+export class SlowRouteCounter implements OnModuleInit {
+  readonly slow = new Map<string, number>();
+
+  constructor(private readonly http: HttpLogLifecycle) {}
+
+  onModuleInit() {
+    this.http.onRequestCompleted(({ method, route, durationMs }) => {
+      if (!route || durationMs < 1000) return;
+      const api = `${method} ${route}`; // ví dụ GET /users/:id
+      this.slow.set(api, (this.slow.get(api) ?? 0) + 1);
+    });
+  }
+}
+```
+
+- Sự kiện gồm `requestId`, `method`, `route`, `statusCode`, `durationMs`, `outcome` và `principal`. `outcome` là `success`, `client_error`, `server_error`, `aborted` hoặc `unknown`.
+- `route` không có khi 404 hoặc middleware trả response trước. `principal` không có khi request là anonymous.
+- Path thuộc `excludePaths` không phát sự kiện. `level` và `logRequestEnd` không ảnh hưởng.
+- Hàm chạy đồng bộ, nên cần xử lý nhanh. Lỗi ném ra bị bỏ qua. `onRequestCompleted` trả về hàm để huỷ đăng ký.
 
 ## 3. Spring Cloud Config
 
@@ -847,3 +881,137 @@ curl -X POST http://127.0.0.1:3000/addresses/bsc \
 ```
 
 `addresses.detect(value)` trả kết quả đầy đủ như `detectBlockchainAddress`.
+
+## 5. Thống kê lượt truy cập
+
+`AccessStatsModule` gửi một sự kiện cho mỗi request tới OpenTelemetry Collector. Collector ghi vào ClickHouse, và dashboard Grafana cho biết:
+
+- tổng lượt gọi từng API, tỉ lệ lỗi và p95
+- tổng lượt gọi từng user và anonymous
+- lượt gọi từng user và anonymous trên từng API
+
+```text
+NestJS ──OTLP/HTTP──> OpenTelemetry Collector ──> ClickHouse ──> Grafana
+```
+
+### 5.1 Bật trong ứng dụng
+
+```sh
+npm install @opentelemetry/api@^1.10.0 @opentelemetry/sdk-logs@^3.2.0 \
+  @opentelemetry/resources@^3.2.0 @opentelemetry/exporter-logs-otlp-http@^0.303.0
+```
+
+```ts
+// app.module.ts
+import { Module } from '@nestjs/common';
+import { AccessStatsModule } from '@internal/nestjs-common-lib/access-stats';
+import { LoggingModule } from '@internal/nestjs-common-lib/logging';
+
+@Module({
+  imports: [
+    LoggingModule.forRoot({
+      serviceName: 'fin-knowledge',
+      excludePaths: ['/health'], // không ghi log và không thống kê
+      resolvePrincipal: (request: any) =>
+        request.user ? { id: request.user.id, name: request.user.username } : null,
+    }),
+    AccessStatsModule.forRoot({
+      serviceName: 'fin-knowledge',
+      endpoint: process.env.ACCESS_STATS_ENDPOINT,
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+```ts
+// main.ts
+import { NestFactory } from '@nestjs/core';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { installHttpLogging } from '@internal/nestjs-common-lib/logging';
+import { AppModule } from './app.module';
+
+async function bootstrap() {
+  const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter());
+  installHttpLogging(app); // bắt buộc, nguồn của sự kiện
+  app.enableShutdownHooks(); // gửi nốt sự kiện đang chờ khi nhận SIGTERM
+  await app.listen(3000, '127.0.0.1');
+}
+void bootstrap();
+```
+
+```sh
+ACCESS_STATS_ENDPOINT=http://otel-collector:4319
+```
+
+Sửa `resolvePrincipal` theo object mà auth guard gán vào `request.user`. Request là anonymous khi hàm trả `null`, ném lỗi, hoặc thiếu `id` hay `name`. Đăng ký `AccessStatsModule` một lần, vì đăng ký hai lần thì mỗi request được đếm hai lần.
+
+| Tùy chọn | Mặc định | Tác dụng |
+| --- | --- | --- |
+| `serviceName` | bắt buộc | Tên service trong báo cáo |
+| `endpoint` | không | URL Collector. Chỉ có host thì tự thêm `/v1/logs`. Không đặt hoặc chuỗi rỗng thì module không hoạt động |
+| `headers` | `{}` | Header gửi tới Collector, ví dụ `{ authorization: 'Bearer ...' }` |
+| `maxQueueSize` | `20000` | Số sự kiện chờ gửi tối đa trong bộ nhớ, từ 512 đến 1.000.000 |
+
+Lấy cấu hình từ Config Server bằng `AccessStatsModule.forRootAsync({ imports, inject, useFactory })`, cách viết giống [3.6](#36-cấu-hình-logging-từ-config-server).
+
+### 5.2 Dữ liệu được gửi
+
+| Thuộc tính | Ví dụ |
+| --- | --- |
+| `http.request.method` | `GET` |
+| `http.route` | `/users/:id`. Không có khi 404 hoặc middleware trả response trước |
+| `http.response.status_code` | `200` |
+| `duration_ms` | `12.4` |
+| `outcome` | `success`, `client_error`, `server_error`, `aborted`, `unknown` |
+| `user.type` | `user` hoặc `anonymous` |
+| `user.id` | `7`. Không có với anonymous |
+| `request.id` | Trùng với `requestId` trong log |
+| `log.record.uid` | UUID để loại sự kiện bị gửi trùng |
+
+- Không gửi path thật, query, header, body, IP hay tên user. User ID là dữ liệu cá nhân, nên giới hạn người xem dashboard.
+- Không đếm request `OPTIONS`.
+- Collector lỗi hoặc ngừng thì response không bị ảnh hưởng. Khi mất sự kiện, log có cảnh báo `Access statistics were lost`, tối đa một dòng mỗi phút. `dropped` là số bị bỏ do hàng đợi đầy, `failed` là số không gửi được.
+- Khi tắt ứng dụng, module chờ gửi tối đa 5 giây.
+- Tiến trình bị kill đột ngột thì mất các sự kiện đang chờ. Dùng số liệu cho thống kê, không dùng để tính tiền.
+
+### 5.3 Cài đặt Collector, ClickHouse và Grafana
+
+Làm một lần cho mọi service. File nằm trong [deploy/access-stats](deploy/access-stats) của repo thư viện, không có trong npm package.
+
+1. **ClickHouse:** chạy [1-schema.sql](deploy/access-stats/clickhouse/1-schema.sql). Dữ liệu tự xoá sau 90 ngày, đổi ở dòng `TTL`. Sửa mật khẩu trong [2-users.sql](deploy/access-stats/clickhouse/2-users.sql) rồi chạy để tạo một tài khoản chỉ ghi cho Collector và một tài khoản chỉ đọc cho Grafana.
+2. **Collector:** thêm các mục trong [otel-collector.yaml](deploy/access-stats/otel-collector.yaml) vào cấu hình đang có. Nối thêm `file_storage/access_stats` vào danh sách `service.extensions` hiện tại. Đặt ba biến `ACCESS_STATS_CLICKHOUSE_*`, mở cổng 4319 và gắn ổ đĩa lâu dài cho thư mục `/var/lib/otelcol/access-stats`. Kiểm tra bản đang chạy có ClickHouse exporter:
+
+   ```sh
+   docker exec <container> /otelcol-contrib components | grep -i clickhouse
+   ```
+
+3. **Grafana:** cài plugin ClickHouse, tạo data source bằng tài khoản chỉ đọc, rồi import [access-stats.json](deploy/access-stats/grafana/dashboards/access-stats.json).
+4. Đặt `ACCESS_STATS_ENDPOINT` cho ứng dụng sau khi ba bước trên đã xong.
+
+Đã kiểm thử với ClickHouse 25.8, Collector contrib 0.167.0, Grafana 12.3.0 và plugin ClickHouse 4.26.0.
+
+Tự truy vấn thì dùng `FINAL` để sự kiện gửi trùng chỉ được đếm một lần:
+
+```sql
+SELECT if(user_type = 'user', user_id, 'anonymous') AS caller, method, route, count() AS calls
+FROM access_stats.access_events FINAL
+WHERE service = 'fin-knowledge' AND ts >= now() - INTERVAL 7 DAY
+GROUP BY caller, method, route
+ORDER BY calls DESC
+LIMIT 100;
+```
+
+### 5.4 Chạy thử trên máy
+
+Trong repo thư viện, cần Docker:
+
+```sh
+docker compose -f deploy/access-stats/docker-compose.yml up -d --wait
+```
+
+Chạy ứng dụng với `ACCESS_STATS_ENDPOINT=http://127.0.0.1:4319`, gọi vài API rồi mở `http://127.0.0.1:13000/d/access-stats`. Số liệu xuất hiện sau vài giây. Dừng và xoá dữ liệu thử:
+
+```sh
+docker compose -f deploy/access-stats/docker-compose.yml down -v
+```

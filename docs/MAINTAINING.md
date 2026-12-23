@@ -20,6 +20,16 @@ npm run test:spring-interop
 
 The script compiles the fixture under `test/fixtures/spring-config`, writes its classpath from the local Maven cache to the ignored `target/classpath.txt`, builds the package and runs `compare.cjs`. The script starts Spring Cloud Config Server 4.3.0 on a native and a Git repository. For each case, it reads the same keys with the Spring client and with `loadSpringCloudConfig()` and asserts equal values, including placeholders resolved from environment variables. The `Spring Cloud Config interop` workflow runs the same command on pull requests that touch these paths.
 
+### Check access statistics end to end
+
+Run this after changing `src/access-stats`, the request events in `src/logging`, or `deploy/access-stats`. It needs Docker and the free loopback ports 4319, 13000 and 18123.
+
+```sh
+npm run test:access-stats-e2e
+```
+
+The script starts the Collector, ClickHouse and Grafana from `deploy/access-stats/docker-compose.yml`, sends known requests through a Nest application, and compares the counts returned by the dashboard queries. It also delivers a batch twice, and stops ClickHouse and restarts the Collector while events are waiting. It removes the containers and their data afterwards unless `KEEP=1` is set. Test other versions with `CLICKHOUSE_VERSION`, `COLLECTOR_VERSION` and `GRAFANA_VERSION`. CI does not run this check.
+
 ## Nexus
 
 Create an npm hosted repository for publishing, an npm proxy for upstream dependencies, and an npm group for installs. Confirm the package scope and both registry URLs before release. [Nexus npm repository documentation](https://help.sonatype.com/en/npm-registry.html)

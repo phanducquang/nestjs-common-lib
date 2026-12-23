@@ -1,5 +1,9 @@
 # Kế hoạch NestJS Common Lib
 
+## Thống kê lượt truy cập (0.6.0)
+
+Xem [ACCESS-STATS-PLAN.md](docs/ACCESS-STATS-PLAN.md) để xem lý do chọn OpenTelemetry Logs, ClickHouse và Grafana, thiết kế và kết quả kiểm thử. Bản 0.6.0 thêm module `access-stats`, `HttpLogLifecycle.onRequestCompleted()` và nâng Node.js tối thiểu lên 22.15.0.
+
 ## Module hoá tính năng (0.5.0)
 
 Mỗi tính năng nằm trong `src/<feature>/` và có đường import riêng `@internal/nestjs-common-lib/<feature>`. Logging chuyển từ `src/` vào `src/logging/`, hành vi không đổi. Root vẫn export ba tính năng đã có, còn import thẳng vào `dist/` bị chặn. Quy tắc thêm tính năng nằm trong [AGENTS.md](AGENTS.md#cấu-trúc-module).
