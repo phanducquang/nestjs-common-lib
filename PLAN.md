@@ -1,5 +1,9 @@
 # Kế hoạch NestJS Common Lib
 
+## Module hoá tính năng (0.5.0)
+
+Mỗi tính năng nằm trong `src/<feature>/` và có đường import riêng `@internal/nestjs-common-lib/<feature>`. Logging chuyển từ `src/` vào `src/logging/`, hành vi không đổi. Root vẫn export ba tính năng đã có, còn import thẳng vào `dist/` bị chặn. Quy tắc thêm tính năng nằm trong [AGENTS.md](AGENTS.md#cấu-trúc-module).
+
 ## Spring Cloud Config với @nestjs/config (0.4.0)
 
 Xem [SPRING-CLOUD-CONFIG-NESTJS-CONFIG-PLAN.md](docs/SPRING-CLOUD-CONFIG-NESTJS-CONFIG-PLAN.md) để xem thiết kế, kết quả đối chứng Java và kết quả kiểm thử. Bản 0.4.0 thêm source dùng chung cho `registerAs` (`bind` theo schema `cfg`, `namespace`, `map`), `SpringCloudConfigModule.forSource()`, biến môi trường ưu tiên hơn Config Server như Spring Boot, và quyết định env view lúc provider chạy.

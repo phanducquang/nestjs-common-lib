@@ -22,7 +22,7 @@ Các thay đổi xử lý nằm trên nhánh `fix/library-review-0.3.0`. `npm te
 
 ### 1. Fastify: request context mở sau Nest middleware
 
-`installHttpLogging(app)` thêm hook `onRequest` của thư viện vào Fastify. `NestFactory.create()` đã đăng ký `@fastify/middie` trước khi `main.ts` chạy, nên hook `onRequest` của middie luôn chạy trước hook của thư viện. Mọi Nest middleware (`consumer.apply(...)`) và mọi plugin hoặc hook `onRequest` đăng ký trước `installHttpLogging` vì vậy chạy khi chưa có request context. [HttpLogLifecycle.install](../src/http-lifecycle.ts#L39) · `FastifyAdapter.registerMiddie()` trong `@nestjs/platform-fastify` 11.2.12
+`installHttpLogging(app)` thêm hook `onRequest` của thư viện vào Fastify. `NestFactory.create()` đã đăng ký `@fastify/middie` trước khi `main.ts` chạy, nên hook `onRequest` của middie luôn chạy trước hook của thư viện. Mọi Nest middleware (`consumer.apply(...)`) và mọi plugin hoặc hook `onRequest` đăng ký trước `installHttpLogging` vì vậy chạy khi chưa có request context. [HttpLogLifecycle.install](../src/logging/http-lifecycle.ts#L39) · `FastifyAdapter.registerMiddie()` trong `@nestjs/platform-fastify` 11.2.12
 
 Đã đo thứ tự bằng một ứng dụng Fastify có một Nest middleware, một hook thêm trước và một hook thêm sau `installHttpLogging`:
 
@@ -76,7 +76,7 @@ Trường hợp đầu nguy hiểm hơn vì không báo lỗi. Service productio
 
 ### 3. Express: cài logging sai thời điểm thì mất toàn bộ log mà không báo lỗi
 
-Trên Express, `install()` gọi `app.use(...)`. Nếu ứng dụng gọi `installHttpLogging(app)` sau `app.init()`, middleware nằm sau router của Nest và không bao giờ chạy. Kết quả đo: lời gọi không báo lỗi, response không có `x-request-id` và có 0 dòng log. Fastify cùng kịch bản vẫn ghi log. Khi ứng dụng quên gọi `installHttpLogging`, interceptor không tìm được context và cũng bỏ qua log mà không cảnh báo. [HttpLogLifecycle.install](../src/http-lifecycle.ts#L44) · [HttpLogInterceptor](../src/interceptor.ts#L12)
+Trên Express, `install()` gọi `app.use(...)`. Nếu ứng dụng gọi `installHttpLogging(app)` sau `app.init()`, middleware nằm sau router của Nest và không bao giờ chạy. Kết quả đo: lời gọi không báo lỗi, response không có `x-request-id` và có 0 dòng log. Fastify cùng kịch bản vẫn ghi log. Khi ứng dụng quên gọi `installHttpLogging`, interceptor không tìm được context và cũng bỏ qua log mà không cảnh báo. [HttpLogLifecycle.install](../src/logging/http-lifecycle.ts#L44) · [HttpLogInterceptor](../src/logging/interceptor.ts#L12)
 
 **Hướng xử lý.** Trong `install()`, phát hiện ứng dụng Express đã init và ném lỗi có hướng dẫn. Thêm cảnh báo một lần qua `AppLogger` khi interceptor gặp request HTTP mà lifecycle chưa được cài, hoặc khi `onApplicationBootstrap` chạy mà `installed` vẫn là `false`.
 
@@ -84,7 +84,7 @@ Trên Express, `install()` gọi `app.use(...)`. Nếu ứng dụng gọi `insta
 
 ### 4. Nội dung log nằm ở hai trường khác nhau trong JSON
 
-`AppLogger.info()` và các phương thức cùng loại đưa nội dung vào `msg` của Pino. `logger.emit('error', 'finance.trend.failed', { message })`, cách được USAGE hướng dẫn cho sự kiện tùy chỉnh, giữ nội dung ở trường `message`. [AppLogger.write](../src/logger.ts#L55)
+`AppLogger.info()` và các phương thức cùng loại đưa nội dung vào `msg` của Pino. `logger.emit('error', 'finance.trend.failed', { message })`, cách được USAGE hướng dẫn cho sự kiện tùy chỉnh, giữ nội dung ở trường `message`. [AppLogger.write](../src/logging/logger.ts#L55)
 
 ```json
 {"level":30,"event":"application.log","service":"s","msg":"app message"}

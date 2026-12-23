@@ -8,7 +8,7 @@ const { FastifyAdapter } = require('@nestjs/platform-fastify');
 const {
   AppLogger, HttpLogLifecycle, LoggingModule, NestLoggerAdapter, TraceContextService, installHttpLogging,
 } = require('../dist');
-const { normalizeOptions } = require('../dist/options');
+const { normalizeOptions } = require('../dist/logging/options');
 
 function fixture(settings = {}, write) {
   const lines = [];

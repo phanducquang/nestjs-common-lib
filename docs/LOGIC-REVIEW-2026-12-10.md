@@ -6,7 +6,7 @@ Rà soát ngày 10/12/2026 tại commit `ed5c546`. Phạm vi gồm logging, Spri
 
 ### 1. Stack có thể xuất hiện trong log sau khi đã xóa `err.stack`
 
-Với `NestLoggerAdapter.error(err, err.stack, 'Example')`, adapter giữ đối tượng lỗi trong `err` rồi chép stack được truyền riêng vào trường `stack`. Đã kiểm tra cả JSON và text với `redact: { paths: ['err.stack'], remove: true }`. Cả hai đầu ra vẫn chứa tên frame mẫu qua trường thứ hai. Ứng dụng đang dùng redaction để loại thông tin nội bộ khỏi log có thể ghi lại chính dữ liệu đó. [NestLoggerAdapter.write](../src/nest-logger.adapter.ts#L49)
+Với `NestLoggerAdapter.error(err, err.stack, 'Example')`, adapter giữ đối tượng lỗi trong `err` rồi chép stack được truyền riêng vào trường `stack`. Đã kiểm tra cả JSON và text với `redact: { paths: ['err.stack'], remove: true }`. Cả hai đầu ra vẫn chứa tên frame mẫu qua trường thứ hai. Ứng dụng đang dùng redaction để loại thông tin nội bộ khỏi log có thể ghi lại chính dữ liệu đó. [NestLoggerAdapter.write](../src/logging/nest-logger.adapter.ts#L49)
 
 **Đề xuất và nghiệm thu.** Quy về một trường `err.stack` trước bước redaction, giữ nguyên cause và các thuộc tính của lỗi. Kiểm thử cả hai cách gọi `error(err, stack, context)` và `error(message, stack, context)`. Khi bật xóa `err.stack`, frame mẫu phải biến mất khỏi toàn bộ bản ghi ở cả hai format. Với cấu hình mặc định, stack được truyền phải xuất hiện một lần.
 
