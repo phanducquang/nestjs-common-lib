@@ -2,7 +2,7 @@ require('reflect-metadata');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { AppLogger, TraceContextService } = require('../dist');
-const { normalizeOptions, isExcludedPath } = require('../dist/options');
+const { normalizeOptions, isExcludedPath } = require('../dist/logging/options');
 
 test('exclusion supports exact paths and repeatable regular expressions without mutating caller regex', () => {
   const pattern = /^\/fw(?:\/|$)/g;

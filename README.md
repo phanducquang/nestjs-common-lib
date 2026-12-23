@@ -16,6 +16,8 @@ When the package is available in your configured npm registry, install it in you
 npm install @internal/nestjs-common-lib
 ```
 
+Import each feature from its own path, such as `@internal/nestjs-common-lib/logging`, `@internal/nestjs-common-lib/config-client`, or `@internal/nestjs-common-lib/blockchain-address`. An application then loads only the dependencies of the features it uses. The package root still exports these three features for existing applications.
+
 For installation from a local checkout of the library, follow the steps in the [installation guide](USAGE.md#1-cài-đặt).
 
 ## Quick start with Fastify
@@ -26,7 +28,7 @@ If your application still needs the Fastify adapter, install it with `npm instal
 import { Controller, Get, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { installHttpLogging, LoggingModule } from '@internal/nestjs-common-lib';
+import { installHttpLogging, LoggingModule } from '@internal/nestjs-common-lib/logging';
 
 @Controller()
 class StatusController {

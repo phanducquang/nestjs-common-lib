@@ -23,10 +23,27 @@ npm ci && npm run build && npm pack --pack-destination /tmp
 Trong repo ứng dụng (dùng đúng tên file `npm pack` in ra):
 
 ```sh
-npm install /tmp/internal-nestjs-common-lib-0.4.0.tgz '@nestjs/platform-fastify@^11'
+npm install /tmp/internal-nestjs-common-lib-0.5.0.tgz '@nestjs/platform-fastify@^11'
 ```
 
 Nếu package đã có trên npm registry của tổ chức: `npm install @internal/nestjs-common-lib`.
+
+Import từng tính năng qua đường dẫn riêng để ứng dụng chỉ nạp thư viện mà tính năng đó cần:
+
+| Tính năng | Import từ |
+| --- | --- |
+| Logging | `@internal/nestjs-common-lib/logging` |
+| Spring Cloud Config | `@internal/nestjs-common-lib/config-client` |
+| Địa chỉ blockchain | `@internal/nestjs-common-lib/blockchain-address` |
+
+Kiểm tra ứng dụng chỉ dùng `config-client` không nạp Pino:
+
+```sh
+node -e "require('@internal/nestjs-common-lib/config-client'); console.log(Object.keys(require.cache).some(file => file.includes('/node_modules/pino/')))"
+# false
+```
+
+Nâng cấp từ 0.4.0: `import { ... } from '@internal/nestjs-common-lib'` vẫn chạy cho ba tính năng trên, nhưng nạp cả ba. Import thẳng file trong `@internal/nestjs-common-lib/dist/` báo lỗi `ERR_PACKAGE_PATH_NOT_EXPORTED`, đổi sang đường dẫn trong bảng.
 
 ## 2. Logging
 
@@ -35,7 +52,7 @@ Nếu package đã có trên npm registry của tổ chức: `npm install @inter
 ```ts
 // app.module.ts
 import { Controller, Get, Module } from '@nestjs/common';
-import { LoggingModule } from '@internal/nestjs-common-lib';
+import { LoggingModule } from '@internal/nestjs-common-lib/logging';
 
 @Controller('finance')
 class FinanceController {
@@ -61,7 +78,7 @@ export class AppModule {}
 // main.ts
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { installHttpLogging } from '@internal/nestjs-common-lib';
+import { installHttpLogging } from '@internal/nestjs-common-lib/logging';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
@@ -126,7 +143,7 @@ Cần tính tùy chọn lúc chạy, ví dụ lấy từ Config Server: dùng `L
 ```ts
 // finance.service.ts
 import { Injectable } from '@nestjs/common';
-import { AppLogger, TraceContextService } from '@internal/nestjs-common-lib';
+import { AppLogger, TraceContextService } from '@internal/nestjs-common-lib/logging';
 
 @Injectable()
 export class FinanceService {
@@ -174,7 +191,7 @@ Giữ `new Logger(...)` của `@nestjs/common` trong code hiện có. Bỏ `Logg
 // main.ts
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { NestLoggerAdapter, installHttpLogging } from '@internal/nestjs-common-lib';
+import { NestLoggerAdapter, installHttpLogging } from '@internal/nestjs-common-lib/logging';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
@@ -253,7 +270,7 @@ Với `exceptionLogging.enabled`, lỗi ném từ handler hoặc pipe tự có t
 // all-exceptions.filter.ts
 import { Catch, HttpException, type ArgumentsHost, type ExceptionFilter } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
-import { HttpLogLifecycle } from '@internal/nestjs-common-lib';
+import { HttpLogLifecycle } from '@internal/nestjs-common-lib/logging';
 
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
@@ -275,7 +292,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
 // app.module.ts
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
-import { LoggingModule } from '@internal/nestjs-common-lib';
+import { LoggingModule } from '@internal/nestjs-common-lib/logging';
 import { AllExceptionsFilter } from './all-exceptions.filter';
 
 @Module({
@@ -297,7 +314,7 @@ Request bị guard chặn ghi access log `[403]` kèm `{"err":{"type":"Forbidden
 `destination.write(line)` nhận từng dòng đã định dạng và đã redact. Ví dụ dựng access log riêng từ JSON, giữ nguyên log ứng dụng:
 
 ```ts
-import { LoggingModule } from '@internal/nestjs-common-lib';
+import { LoggingModule } from '@internal/nestjs-common-lib/logging';
 
 export const logging = LoggingModule.forRoot({
   serviceName: 'fin-knowledge',
@@ -372,7 +389,7 @@ Schema `cfg` cho thư viện biết kiểu đích để chuyển `"5432"` thành
 
 ```ts
 // config/database.schema.ts
-import { cfg, type ConfigSchema } from '@internal/nestjs-common-lib';
+import { cfg, type ConfigSchema } from '@internal/nestjs-common-lib/config-client';
 
 export interface DatabaseConfig {
   host: string;
@@ -424,7 +441,7 @@ npm install @nestjs/config
 ```ts
 // config/spring.ts
 import { registerAs } from '@nestjs/config';
-import { createSpringCloudConfigSource } from '@internal/nestjs-common-lib';
+import { createSpringCloudConfigSource } from '@internal/nestjs-common-lib/config-client';
 import { databaseSchema } from './database.schema';
 
 export const spring = createSpringCloudConfigSource({ requiredKeys: ['database.host'] });
@@ -441,7 +458,8 @@ export const loggingConfig = registerAs('logging', spring.map(config => ({
 // app.module.ts
 import { Inject, Injectable, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService, type ConfigType } from '@nestjs/config';
-import { LoggingModule, SpringCloudConfigModule } from '@internal/nestjs-common-lib';
+import { LoggingModule } from '@internal/nestjs-common-lib/logging';
+import { SpringCloudConfigModule } from '@internal/nestjs-common-lib/config-client';
 import { databaseConfig, loggingConfig, observabilityConfig, spring } from './config/spring';
 
 @Injectable()
@@ -491,7 +509,7 @@ export class AppModule {}
 import { Injectable, Module } from '@nestjs/common';
 import {
   bindConfig, SpringCloudConfigModule, SpringCloudConfigService,
-} from '@internal/nestjs-common-lib';
+} from '@internal/nestjs-common-lib/config-client';
 import { databaseSchema, type DatabaseConfig } from './config/database.schema';
 
 @Injectable()
@@ -525,7 +543,7 @@ Dùng khi token hoặc URI đến từ một provider khác.
 ```ts
 // app.module.ts
 import { Injectable, Module } from '@nestjs/common';
-import { SpringCloudConfigModule } from '@internal/nestjs-common-lib';
+import { SpringCloudConfigModule } from '@internal/nestjs-common-lib/config-client';
 
 @Injectable()
 export class ConfigServerToken {
@@ -564,9 +582,7 @@ export class AppModule {}
 // worker.ts
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import {
-  bindConfig, loadSpringCloudConfig, SpringCloudConfigModule,
-} from '@internal/nestjs-common-lib';
+import { bindConfig, loadSpringCloudConfig, SpringCloudConfigModule } from '@internal/nestjs-common-lib/config-client';
 import { databaseSchema } from './config/database.schema';
 
 async function main() {
@@ -597,8 +613,9 @@ Với `@nestjs/config`, dùng `LoggingModule.forRootAsync(loggingConfig.asProvid
 // app.module.ts
 import { Module } from '@nestjs/common';
 import {
-  bindConfig, cfg, LoggingModule, SpringCloudConfigModule, SpringCloudConfigService,
-} from '@internal/nestjs-common-lib';
+  bindConfig, cfg, SpringCloudConfigModule, SpringCloudConfigService,
+} from '@internal/nestjs-common-lib/config-client';
+import { LoggingModule } from '@internal/nestjs-common-lib/logging';
 
 const observabilitySchema = cfg.object({
   serviceName: cfg.string({ default: 'fin-knowledge' }),
@@ -696,7 +713,8 @@ Lỗi lúc khởi động xảy ra trong `NestFactory.create()`. Mặc định N
 // main.ts
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { installHttpLogging, SpringCloudConfigError } from '@internal/nestjs-common-lib';
+import { installHttpLogging } from '@internal/nestjs-common-lib/logging';
+import { SpringCloudConfigError } from '@internal/nestjs-common-lib/config-client';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
@@ -786,7 +804,7 @@ Chỉ kiểm tra định dạng và checksum, không kiểm tra tài khoản t�
 ### 4.1 Gọi hàm trực tiếp
 
 ```ts
-import { detectBlockchainAddress, isBlockchainAddress } from '@internal/nestjs-common-lib';
+import { detectBlockchainAddress, isBlockchainAddress } from '@internal/nestjs-common-lib/blockchain-address';
 
 const address = '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed';
 console.log(isBlockchainAddress(address, 'polygon')); // true
@@ -805,7 +823,7 @@ Không truyền `target` thì hàm thử lần lượt Bitcoin, EVM, TRON, Solan
 ```ts
 // app.module.ts
 import { Body, Controller, Module, Post } from '@nestjs/common';
-import { BlockchainAddressModule, BlockchainAddressService } from '@internal/nestjs-common-lib';
+import { BlockchainAddressModule, BlockchainAddressService } from '@internal/nestjs-common-lib/blockchain-address';
 
 @Controller('addresses')
 class AddressController {
