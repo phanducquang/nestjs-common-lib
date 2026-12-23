@@ -1,0 +1,42 @@
+# Local setup for trying the module and for `npm run test:access-stats-e2e`. Not for production.
+name: access-stats
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-25.8-alpine}
+    environment:
+      CLICKHOUSE_PASSWORD: local-admin
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1' # lets 2-users.sql create users
+    ports: ['127.0.0.1:18123:8123']
+    volumes: ['./clickhouse:/docker-entrypoint-initdb.d:ro']
+    healthcheck:
+      # The init scripts run on a server that only listens on 127.0.0.1. The service name waits for the final one.
+      test: ['CMD', 'clickhouse-client', '--host', 'clickhouse', '--user', 'access_stats_reader', '--password', 'local-reader', '-q', 'SELECT count() FROM access_stats.access_events']
+      interval: 1s
+      retries: 60
+
+  collector:
+    image: otel/opentelemetry-collector-contrib:${COLLECTOR_VERSION:-0.167.0}
+    user: '0' # the queue directory is created inside the container
+    environment:
+      ACCESS_STATS_CLICKHOUSE_ENDPOINT: tcp://clickhouse:9000
+      ACCESS_STATS_CLICKHOUSE_USER: access_stats_writer
+      ACCESS_STATS_CLICKHOUSE_PASSWORD: local-writer
+    ports: ['127.0.0.1:4319:4319']
+    volumes: ['./otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro']
+    depends_on: { clickhouse: { condition: service_healthy } }
+
+  grafana:
+    image: grafana/grafana:${GRAFANA_VERSION:-12.3.0}
+    environment:
+      GF_PLUGINS_PREINSTALL_SYNC: grafana-clickhouse-datasource@4.26.0
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    ports: ['127.0.0.1:13000:3000']
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/api/health']
+      interval: 2s
+      retries: 60
+    depends_on: { clickhouse: { condition: service_healthy } }

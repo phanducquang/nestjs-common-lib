@@ -1,0 +1,39 @@
+# Merge these entries into an existing Collector configuration, or run them as they are.
+# The Collector must include the ClickHouse exporter, as the contrib distribution does.
+#
+# Access events use their own receiver port and pipeline. They stay out of the
+# existing logs pipeline, and its sampling or filters cannot change the counts.
+receivers:
+  otlp/access_stats:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4319
+
+extensions:
+  # Keeps waiting batches on disk while ClickHouse is unavailable or the Collector restarts.
+  file_storage/access_stats:
+    directory: /var/lib/otelcol/access-stats
+    create_directory: true
+
+exporters:
+  clickhouse/access_stats:
+    endpoint: ${env:ACCESS_STATS_CLICKHOUSE_ENDPOINT} # tcp://clickhouse:9000
+    database: access_stats
+    username: ${env:ACCESS_STATS_CLICKHOUSE_USER}
+    password: ${env:ACCESS_STATS_CLICKHOUSE_PASSWORD}
+    logs_table_name: otel_logs
+    create_schema: false
+    sending_queue:
+      storage: file_storage/access_stats
+      batch:
+        flush_timeout: 5s
+        min_size: 5000
+    retry_on_failure:
+      max_elapsed_time: 0 # keep retrying instead of dropping after 5 minutes
+
+service:
+  extensions: [file_storage/access_stats]
+  pipelines:
+    logs/access_stats:
+      receivers: [otlp/access_stats]
+      exporters: [clickhouse/access_stats]

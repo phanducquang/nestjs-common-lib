@@ -1,0 +1,583 @@
+{
+  "uid": "access-stats",
+  "title": "Access statistics",
+  "tags": [
+    "access-stats"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "",
+  "timezone": "browser",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "grafana-clickhouse-datasource",
+        "current": {},
+        "options": [],
+        "refresh": 1
+      },
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${datasource}"
+        },
+        "query": "SELECT DISTINCT service FROM access_stats.access_events",
+        "definition": "SELECT DISTINCT service FROM access_stats.access_events",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": []
+      },
+      {
+        "name": "route",
+        "label": "Route",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${datasource}"
+        },
+        "query": "SELECT DISTINCT route FROM access_stats.access_events WHERE $__conditionalAll(service IN (${service:singlequote}), $service) AND route != ''",
+        "definition": "SELECT DISTINCT route FROM access_stats.access_events WHERE $__conditionalAll(service IN (${service:singlequote}), $service) AND route != ''",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": []
+      },
+      {
+        "name": "user_type",
+        "label": "User type",
+        "type": "custom",
+        "query": "user,anonymous",
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": []
+      },
+      {
+        "name": "user_id",
+        "label": "User ID",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Total calls",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${datasource}"
+          },
+          "editorType": "sql",
+          "pluginVersion": "4.26.0",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT count() AS calls\nFROM access_stats.access_events FINAL\nWHERE $__timeFilter(ts)\n  AND $__conditionalAll(service IN (${service:singlequote}), $service)\n  AND $__conditionalAll(route IN (${route:singlequote}), $route)\n  AND $__conditionalAll(user_type IN (${user_type:singlequote}), $user_type)\n  AND (${user_id:sqlstring} = '' OR user_id = ${user_id:sqlstring})"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Active users",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${datasource}"
+          },
+          "editorType": "sql",
+          "pluginVersion": "4.26.0",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT uniqExactIf(user_id, user_type = 'user') AS users\nFROM access_stats.access_events FINAL\nWHERE $__timeFilter(ts)\n  AND $__conditionalAll(service IN (${service:singlequote}), $service)\n  AND $__conditionalAll(route IN (${route:singlequote}), $route)\n  AND $__conditionalAll(user_type IN (${user_type:singlequote}), $user_type)\n  AND (${user_id:sqlstring} = '' OR user_id = ${user_id:sqlstring})"
+        }
+      ],
+      "description": "Distinct user IDs. Anonymous callers cannot be told apart."
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Anonymous share",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${datasource}"
+          },
+          "editorType": "sql",
+          "pluginVersion": "4.26.0",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT if(count() = 0, 0, countIf(user_type = 'anonymous') / count()) AS share\nFROM access_stats.access_events FINAL\nWHERE $__timeFilter(ts)\n  AND $__conditionalAll(service IN (${service:singlequote}), $service)\n  AND $__conditionalAll(route IN (${route:singlequote}), $route)\n  AND $__conditionalAll(user_type IN (${user_type:singlequote}), $user_type)\n  AND (${user_id:sqlstring} = '' OR user_id = ${user_id:sqlstring})"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Server error rate",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${datasource}"
+          },
+          "editorType": "sql",
+          "pluginVersion": "4.26.0",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT if(count() = 0, 0, countIf(outcome = 'server_error') / count()) AS rate\nFROM access_stats.access_events FINAL\nWHERE $__timeFilter(ts)\n  AND $__conditionalAll(service IN (${service:singlequote}), $service)\n  AND $__conditionalAll(route IN (${route:singlequote}), $route)\n  AND $__conditionalAll(user_type IN (${user_type:singlequote}), $user_type)\n  AND (${user_id:sqlstring} = '' OR user_id = ${user_id:sqlstring})"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Calls by user type",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${datasource}"
+          },
+          "editorType": "sql",
+          "pluginVersion": "4.26.0",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(ts) AS time, countIf(user_type = 'user') AS user, countIf(user_type = 'anonymous') AS anonymous\nFROM access_stats.access_events FINAL\nWHERE $__timeFilter(ts)\n  AND $__conditionalAll(service IN (${service:singlequote}), $service)\n  AND $__conditionalAll(route IN (${route:singlequote}), $route)\n  AND $__conditionalAll(user_type IN (${user_type:singlequote}), $user_type)\n  AND (${user_id:sqlstring} = '' OR user_id = ${user_id:sqlstring})\nGROUP BY time ORDER BY time"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Client and server errors",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${datasource}"
+          },
+          "editorType": "sql",
+          "pluginVersion": "4.26.0",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(ts) AS time, countIf(outcome = 'client_error') AS client_error, countIf(outcome = 'server_error') AS server_error\nFROM access_stats.access_events FINAL\nWHERE $__timeFilter(ts)\n  AND $__conditionalAll(service IN (${service:singlequote}), $service)\n  AND $__conditionalAll(route IN (${route:singlequote}), $route)\n  AND $__conditionalAll(user_type IN (${user_type:singlequote}), $user_type)\n  AND (${user_id:sqlstring} = '' OR user_id = ${user_id:sqlstring})\nGROUP BY time ORDER BY time"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Calls per API",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 10
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "server_error_rate"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "calls",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${datasource}"
+          },
+          "editorType": "sql",
+          "pluginVersion": "4.26.0",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT service, concat(method, ' ', if(route = '', '(no route)', route)) AS api, count() AS calls, countIf(user_type = 'user') AS by_users, countIf(user_type = 'anonymous') AS by_anonymous,\n  countIf(outcome = 'server_error') / count() AS server_error_rate, quantile(0.95)(duration_ms) AS p95\nFROM access_stats.access_events FINAL\nWHERE $__timeFilter(ts)\n  AND $__conditionalAll(service IN (${service:singlequote}), $service)\n  AND $__conditionalAll(route IN (${route:singlequote}), $route)\n  AND $__conditionalAll(user_type IN (${user_type:singlequote}), $user_type)\n  AND (${user_id:sqlstring} = '' OR user_id = ${user_id:sqlstring})\nGROUP BY service, api ORDER BY calls DESC LIMIT 500"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Calls per user",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 10,
+        "h": 12
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_call"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 190
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "calls",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${datasource}"
+          },
+          "editorType": "sql",
+          "pluginVersion": "4.26.0",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT if(user_type = 'user', user_id, 'anonymous') AS caller, count() AS calls, uniqExact(method, route) AS apis, max(ts) AS last_call\nFROM access_stats.access_events FINAL\nWHERE $__timeFilter(ts)\n  AND $__conditionalAll(service IN (${service:singlequote}), $service)\n  AND $__conditionalAll(route IN (${route:singlequote}), $route)\n  AND $__conditionalAll(user_type IN (${user_type:singlequote}), $user_type)\n  AND (${user_id:sqlstring} = '' OR user_id = ${user_id:sqlstring})\nGROUP BY caller ORDER BY calls DESC LIMIT 500"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Calls per user and API",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 22,
+        "w": 14,
+        "h": 12
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_call"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 190
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "calls",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${datasource}"
+          },
+          "editorType": "sql",
+          "pluginVersion": "4.26.0",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT if(user_type = 'user', user_id, 'anonymous') AS caller, service, concat(method, ' ', if(route = '', '(no route)', route)) AS api, count() AS calls, max(ts) AS last_call\nFROM access_stats.access_events FINAL\nWHERE $__timeFilter(ts)\n  AND $__conditionalAll(service IN (${service:singlequote}), $service)\n  AND $__conditionalAll(route IN (${route:singlequote}), $route)\n  AND $__conditionalAll(user_type IN (${user_type:singlequote}), $user_type)\n  AND (${user_id:sqlstring} = '' OR user_id = ${user_id:sqlstring})\nGROUP BY caller, service, api ORDER BY calls DESC LIMIT 1000"
+        }
+      ],
+      "description": "The 1,000 largest combinations. Use the filters to narrow the list."
+    }
+  ]
+}

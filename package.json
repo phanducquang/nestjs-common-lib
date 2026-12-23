@@ -1,13 +1,17 @@
 {
   "name": "@internal/nestjs-common-lib",
-  "version": "0.5.0",
-  "description": "Reusable NestJS modules for HTTP and application logging, request correlation, and Spring Cloud Config",
+  "version": "0.6.0",
+  "description": "Reusable NestJS modules for HTTP and application logging, request correlation, access statistics, and Spring Cloud Config",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./access-stats": {
+      "types": "./dist/access-stats/index.d.ts",
+      "default": "./dist/access-stats/index.js"
     },
     "./blockchain-address": {
       "types": "./dist/blockchain-address/index.d.ts",
@@ -25,6 +29,9 @@
   },
   "typesVersions": {
     "*": {
+      "access-stats": [
+        "dist/access-stats/index.d.ts"
+      ],
       "blockchain-address": [
         "dist/blockchain-address/index.d.ts"
       ],
@@ -42,20 +49,39 @@
     "USAGE.md"
   ],
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.15.0"
   },
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "npm run clean && tsc -p tsconfig.build.json",
     "test": "npm run build && tsc -p test/types && node --test test/*.test.cjs",
     "prepublishOnly": "node scripts/check-publish.cjs && npm run build",
-    "test:spring-interop": "node scripts/spring-interop.cjs"
+    "test:spring-interop": "node scripts/spring-interop.cjs",
+    "test:access-stats-e2e": "npm run build && node scripts/access-stats-e2e.cjs"
   },
   "peerDependencies": {
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/exporter-logs-otlp-http": "^0.303.0",
+    "@opentelemetry/resources": "^3.2.0",
+    "@opentelemetry/sdk-logs": "^3.2.0",
     "reflect-metadata": "^0.2.0",
     "rxjs": "^7.8.0"
+  },
+  "peerDependenciesMeta": {
+    "@opentelemetry/api": {
+      "optional": true
+    },
+    "@opentelemetry/exporter-logs-otlp-http": {
+      "optional": true
+    },
+    "@opentelemetry/resources": {
+      "optional": true
+    },
+    "@opentelemetry/sdk-logs": {
+      "optional": true
+    }
   },
   "dependencies": {
     "@noble/hashes": "^1.8.2",
@@ -68,6 +94,10 @@
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
     "@nestjs/platform-fastify": "^11.0.0",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/exporter-logs-otlp-http": "^0.303.0",
+    "@opentelemetry/resources": "^3.2.0",
+    "@opentelemetry/sdk-logs": "^3.2.0",
     "@types/node": "^22.0.0",
     "reflect-metadata": "^0.2.0",
     "rxjs": "^7.8.0",

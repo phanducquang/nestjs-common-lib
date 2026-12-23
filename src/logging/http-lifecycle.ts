@@ -18,6 +18,23 @@ type FastifyInstance = {
   addHook(name: 'onRequest', hook: (req: FastifyHookRequest, reply: FastifyHookReply, done: Next) => void): unknown;
 };
 
+export type HttpRequestOutcome = 'success' | 'client_error' | 'server_error' | 'aborted' | 'unknown';
+
+/** One finished HTTP request, reported whether or not its access log is written. */
+export interface HttpRequestCompleted {
+  requestId: string;
+  method: string;
+  /** Route template such as /users/:id. Missing when no route matched or a middleware answered first. */
+  route?: string;
+  statusCode?: number;
+  durationMs: number;
+  outcome: HttpRequestOutcome;
+  /** Missing for anonymous requests. */
+  principal?: LogPrincipal;
+}
+
+export type HttpRequestCompletedListener = (event: HttpRequestCompleted) => void;
+
 interface HttpBinding {
   adapterRequest: unknown;
   startPending: boolean;
@@ -28,17 +45,38 @@ function splitUrl(url: string) {
   return { url, queryStart, path: queryStart < 0 ? url : url.slice(0, queryStart) };
 }
 
+/** Fastify exposes the template in routeOptions, Express in route once its router has matched. */
+function routeTemplate(adapterRequest: unknown): string | undefined {
+  try {
+    const request = adapterRequest as { routeOptions?: { url?: unknown }; baseUrl?: unknown; route?: { path?: unknown } };
+    if (typeof request.routeOptions?.url === 'string') return request.routeOptions.url;
+    if (typeof request.route?.path !== 'string') return;
+    return (typeof request.baseUrl === 'string' ? request.baseUrl : '') + request.route.path;
+  } catch { return; }
+}
+
 @Injectable()
 export class HttpLogLifecycle {
   private installed = false;
   private warnedMissingContext = false;
   private readonly requests = new WeakMap<IncomingMessage, RequestContext>();
   private readonly bindings = new WeakMap<RequestContext, HttpBinding>();
+  private readonly completedListeners = new Set<HttpRequestCompletedListener>();
   private readonly readMetadata: ReturnType<typeof createRequestMetadataReader>;
   constructor(@Inject(LOGGING_OPTIONS) private readonly options: LoggingOptions, private readonly context: TraceContextService, private readonly logger: AppLogger) {
     this.readMetadata = createRequestMetadataReader(options.requestMetadata);
   }
   lookup(req: IncomingMessage): RequestContext | undefined { return this.requests.get(req); }
+
+  /**
+   * Observe finished requests, except those matching excludePaths. Access log
+   * settings such as level and logRequestEnd do not affect listeners. Returns
+   * a function that removes the listener.
+   */
+  onRequestCompleted(listener: HttpRequestCompletedListener): () => void {
+    this.completedListeners.add(listener);
+    return () => { this.completedListeners.delete(listener); };
+  }
 
   /** Capture an exception before an application filter sends the response. */
   recordException(request: unknown, error: unknown): void {
@@ -139,14 +177,16 @@ export class HttpLogLifecycle {
       this.requests.delete(req);
       this.logStart(ctx, binding);
       const state = closeHttpContext(ctx);
-      if (ctx.excluded || !this.options.logRequestEnd) return;
+      if (ctx.excluded || (!this.options.logRequestEnd && !this.completedListeners.size)) return;
       const statusCode = res.headersSent ? res.statusCode : undefined;
       const elapsedMs = performance.now() - ctx.startedAt;
       const durationMs = Math.round(elapsedMs * 1000) / 1000;
       const slow = elapsedMs >= (this.options.slowThresholdMs ?? 1000);
-      const outcome = aborted ? 'aborted' : statusCode === undefined ? 'unknown' : statusCode >= 500 ? 'server_error' : statusCode >= 400 ? 'client_error' : 'success';
-      const level = outcome === 'server_error' ? 'error' : aborted || slow || outcome === 'client_error' ? 'warn' : 'info';
+      const outcome: HttpRequestOutcome = aborted ? 'aborted' : statusCode === undefined ? 'unknown' : statusCode >= 500 ? 'server_error' : statusCode >= 400 ? 'client_error' : 'success';
       const principal = this.resolvePrincipal(binding.adapterRequest);
+      this.notifyCompleted(ctx, binding, { statusCode, durationMs, outcome, principal });
+      if (!this.options.logRequestEnd) return;
+      const level = outcome === 'server_error' ? 'error' : aborted || slow || outcome === 'client_error' ? 'warn' : 'info';
       const minStatus = this.options.exceptionLogging?.minStatusCode ?? DEFAULT_EXCEPTION_STATUS;
       const exception = state?.exception;
       const err = exception && statusCode !== undefined && statusCode >= minStatus && statusCode <= 599
@@ -168,6 +208,20 @@ export class HttpLogLifecycle {
     res.once('finish', finish);
     res.once('close', close);
     this.context.run(ctx, next);
+  }
+
+  private notifyCompleted(
+    ctx: RequestContext, binding: HttpBinding,
+    result: Pick<HttpRequestCompleted, 'statusCode' | 'durationMs' | 'outcome' | 'principal'>,
+  ): void {
+    if (!this.completedListeners.size) return;
+    const event = Object.freeze({
+      requestId: ctx.requestId, method: ctx.method, route: routeTemplate(binding.adapterRequest), ...result,
+    });
+    for (const listener of this.completedListeners) {
+      try { listener(event); }
+      catch { /* An observer must not affect the response or the access log. */ }
+    }
   }
 
   private attachAdapterRequest(ctx: RequestContext, raw: IncomingMessage, adapterRequest: unknown): void {
